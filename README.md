@@ -93,6 +93,10 @@ What was tried, how, and what that does not prove: [docs/tested.md](docs/tested.
 Something wrong? Please open an issue: <https://github.com/MissingTheDao/reSaustralasia/issues>. The newest file in `logs` helps, and the newest one in `plays` if a battle was strange: with it we can play the battle again step by step. The log names
 folders of your PC, and with them perhaps your name, so look at it first.
 
+## Testers wanted
+
+We can only try this on a few computers. If you have an NVIDIA card, Windows 10, a Steam Deck or a controller we don't know, tell us how it runs: [open an issue](https://github.com/MissingTheDao/reSaustralasia/issues) with your system, graphics card, controller and the newest log. "Everything works" helps us too. The log can contain folder names with your user name, so please have a look at it first.
+
 ## How it was made
 
 reSaustralasia was written mostly by AI (Anthropic's Claude) under the direction of its maintainer, who sets the goals, plays the builds and decides what ships.
