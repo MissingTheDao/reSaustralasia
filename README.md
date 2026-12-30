@@ -1,89 +1,115 @@
 # reSaustralasia
 
-A new program for the PC game *Hogs of War* (2000), written from the ground up in readable Rust. It runs on Linux and Windows and plays the
-game from **your own copy**. There is no file of the game in here, and none will be.
+![reSaustralasia: a rocket lands between the palms of an oasis, in 21:9, drawn at 3440x1440](docs/screenshots/palms-21x9.jpg)
 
-Not connected with, and not endorsed by, the makers or owners of Hogs of War.
+*Six armies, one map, and not a soldier among them who ever turned down seconds.*
 
-## What you need
+reSaustralasia is a native Linux and Windows port of the PC game **Hogs of War** (2000), in Germany *Frontschweine*. It plays the whole game, from the training camp to the last mission, without the original program and
+without Wine. Play it as it was, or in widescreen, with sharp letters, smooth motion and a controller that knows what it is holding.
 
-- The game from GOG, in German or English: its setup program `setup_hogs_of_war_2.0.0.6.exe` or `setup_hogs_of_war_german_2.0.0.6.exe`, or the
-  installed game. Other languages, other builds and the CD version are not read yet, and the program says so.
-- An installed game must be unchanged. If a fan patch such as HogsFix was put into it, take the setup program instead.
-- A graphics card with Vulkan, Direct3D 12 or OpenGL.
+## Bring your own pigs
 
-## The first start
+The download contains **nothing of the game**: no maps, pictures, sounds, films or texts, and no part of its program. The pigs have to come from your own copy, the one from GOG. At the first start you show it to the program, which reads it once,
+changes nothing in it and copies what it needs into a folder of its own. Nothing is downloaded.
 
-Start `resaustralasia`. The panel that comes up has a line for the game files: choose GOG's setup program or the folder the game is installed
-in, or drop it on the window. The files are read, never changed, and what the new program needs is written into a folder of its own. After
-that, choose *Play*.
+## What's in the trough
 
-Mouse, keyboard and controllers work everywhere, and the texts show the buttons of the controller you hold.
+![A pig cheers beside a lake: mission accomplished](docs/screenshots/mission-accomplished.jpg)
 
-## Original, Modern and your own mix
+- **The whole war:** the training camp and all 25 missions, with squad, promotions, medals, war map, newspaper and films.
+- **Two styles.** **Original** is the PC game as it was shipped, quirks included. **Modern** adds the improvements below, each a setting of its own. [All 27 settings](docs/settings.md).
+- **A wide, sharp picture** in the size of your window, with as many frames per second as your screen can show. The game itself keeps its 25 steps per second.
+- **Sharp letters and menus,** drawn along the lines of the original ones. The clock, the weapons and all else that lies over a battle keep the original pixels, without the blur.
+- **The light of the PlayStation version:** pigs have a bright side and a dark side. In looks, that is.
+- **Controllers:** plug one in while you play. Both sticks work, and the texts show the buttons of the one you hold. Pull it out in your turn, and the game pauses.
+- **A mouse** in all menus and in the pause.
+- **Voices you can hear:** in Modern, the music gets softer while somebody speaks.
+- **Surround** for 5.1 and 7.1: what blows up behind you is meant to be heard behind you. Whether it is, see [Not in the rations yet](#not-in-the-rations-yet).
+- **Enemies that find their way:** in the shipped game, a slip keeps the computer's pigs from ever finding a path round an obstacle. In Modern they find it. You may miss the slip.
+- **Two to four players** on one PC, with the computer filling the empty places.
+- **Every battle is written down** and can be watched again.
 
-Changes are switches under *Options*, *Settings*.
+![A supply crate comes down on a parachute](docs/screenshots/supply-crate.jpg)
 
-| | Original | Modern |
+## Kit inspection
+
+- **The game:** Hogs of War from GOG, in **German or English**: the setup program (`setup_hogs_of_war_2.0.0.6.exe` or `setup_hogs_of_war_german_2.0.0.6.exe`) or the installed game, unchanged. If a patch such as HogsFix was put into it, take
+  the setup program. Other languages, other builds and the CD version are not read yet; the program says so when you try one.
+- **The computer:** 64-bit Linux (glibc 2.31 or newer, which most distributions since 2020 have) or 64-bit Windows, and a graphics card with Vulkan, Direct3D 12 or OpenGL.
+- **Room:** about 410 MB for the files of the game.
+
+## Basic training
+
+1. **Windows:** unpack the zip into a folder of its own and start `resaustralasia.exe`. The program is not signed, so Windows may show "Windows protected your PC" at the first start: choose "More info", then "Run anyway".
+
+   **Linux:** make the AppImage executable (in most file managers under Properties, or with `chmod +x`) and start it.
+2. Show it GOG's setup program or the folder of the installed game, or drop either on the window. A quarter of a minute later, the pigs are in.
+3. Choose your style, Original or Modern, and *Play*. If you have never thrown a grenade with trotters, say yes to the training camp.
+
+You can change the style and every setting later under OPTIONS, SETTINGS.
+
+## Which trotter goes where
+
+| | Key | Controller |
 |---|---|---|
-| Picture | 4:3 pages, rough edges, haze | fills wide screens (tried up to 21:9), smooth edges, clear view |
-| Letters, menus | soft, as in the files | drawn anew with clean edges |
-| Clock, weapons, map signs and all else that lies over a battle | soft | the pixels of the files, sharp at any size |
-| Light | even, as on the PC | coloured lamps from the numbers in the game's files, as on the PlayStation |
-| Menus and pause | the pace of the PC game | 60 steps a second, a key counts at once |
-| Sound | music and films as shipped, "surround" is the same as stereo | music gets softer while somebody speaks, films follow your volume, surround comes from where things are (5.1 and 7.1) |
-| Faults of the game | left in, but for the three below, which have switches of their own | repaired |
-| Computer's pigs | look for a way and, by a slip in the game, never find one | find it and walk |
+| walk and turn | arrows | left stick, directional pad |
+| use the weapon, confirm | space | A / cross |
+| jump | right Shift | X / square |
+| choose a weapon | Return | B / circle |
+| put the weapon away | Backspace | Y / triangle |
+| aim up, aim down | Page Up, Page Down | right trigger, right shoulder button |
+| look around | right Ctrl | right stick, left shoulder button |
+| pause | Escape | Start |
+| help in the menus | F1 | the small button in the middle, left |
+| full screen and back | Alt+Return | |
 
-Apart from that last line a battle goes by the rules of the shipped game in both.
+In the menus, Return confirms, too, and Backspace goes back. In Modern, B or circle goes back there and answers questions with no; in Original it says yes, as the shipped game does.
 
-### What is repaired in both styles
+Keys and buttons can be changed under OPTIONS, CONTROLS.
 
-Three switches keep the game from stopping. They are on in Original, too; whoever wants the shipped game to the end switches them off (*Fixes*).
-What is said here about the shipped game was tried with its own program.
+## Where the rations are buried
 
-| Switch | What happens in the shipped game, and with the switch off | On |
-|---|---|---|
-| *Campaign end* | When the last mission is won with more than two pigs lost, the campaign is over and the choice of levels for several players comes. The way back leads to the main menu; whoever begins a battle from there crashes the shipped game, and gets a message here | the campaign is over, too, and the main menu comes |
-| *Crash guard* | The shipped game crashes when a pig climbs into something that is not there, when a gun that is not there is fired or the view jumps to it, and when an effect loses its place because of too many explosions. Here the battle ends then, and a message says why | nothing happens, and the battle goes on |
-| *Camp end* | Without its only pig the training camp stands still for ever. Our pause still opens and leads out. The game takes good care of that pig, though: we have found no way to lose it, on no tile of the camp | the camp counts as failed |
+On Linux in `~/.local/share/resaustralasia`, on Windows in `%APPDATA%\resaustralasia`:
 
-With *Last mission*, which is on in Modern, the last mission can be fought again after such a victory; *Campaign end* then has no part in it.
-In a few other places, such as behind the lowest edge of the map, the shipped game reads whatever lies in its memory and goes on. That cannot be
-repeated, so the nearest sensible number is taken there in both styles.
+- `squad.hogswar`, `squad-2.hogswar` to `squad-8.hogswar`: your squads, one file for each of the eight places. The game saves only when you do, with SAVE TEAM on the page of your squad.
+- `settings.txt`: the settings. Whatever is not understood there is left out, and the log says so. `player.txt` holds volumes, keys and buttons.
+- `plays`: the battles that were written down
+- `logs`: the logs of the last ten starts
+- `game`: the copy of the game's files
 
-If you change a single setting the style is your own mix. It is kept while you try the other two.
+![The war map: Saustralasia, and who owns which part of it](docs/screenshots/map-of-saustralasia.jpg)
 
-## If something goes wrong
+## Not in the rations yet
 
-The program keeps its things in `%APPDATA%\resaustralasia` on Windows and in `~/.local/share/resaustralasia` on Linux: your squads, `settings.txt`, the
-battles it has written down in `plays`, and the last ten logs in `logs`. For a report the newest log helps, and the newest file in `plays` if a battle was
-strange. The log names folders of your PC, and with them perhaps your name.
+- **No play over a network.**
+- **Only German and English,** and only from GOG.
+- **Surround was checked by numbers only.** We know of nobody who has heard it on real 5.1 or 7.1 speakers. If something comes from the wrong side, please tell us; SURROUND under OPTIONS, SETTINGS, SOUND switches it off.
+- **Windows** was tried by script on one small office PC, not by hand.
+- **From a slow hard disk,** the picture can stand still for a moment when a line is spoken for the first time.
+- **Most missions were played by a script only.** People have played the camp and the first missions in German, and the first mission in English.
 
-A setting that the program does not know is left out, and one it cannot read is as usual; the log says so.
+What was tried, how, and what that does not prove: [docs/tested.md](docs/tested.md).
 
-## For the command line
+Something wrong? Please open an issue: <https://github.com/MissingTheDao/reSaustralasia/issues>. The newest file in `logs` helps, and the newest one in `plays` if a battle was strange: with it we can play the battle again step by step. The log names
+folders of your PC, and with them perhaps your name, so look at it first.
 
-`resaustralasia --help` lists everything: single battles, battles for several players, and watching a battle that was written down.
+## How it was made
 
-## Building
+reSaustralasia was written mostly by AI (Anthropic's Claude) under the direction of its maintainer, who sets the goals, plays the builds and decides what ships.
 
-`cargo build --release -p hogs-host`
+Its functions were written anew in Rust after reading the program of the game. The rules of a battle were then run beside the machine code of that program and compared step by step; menus and pictures were compared by screenshots, or only looked at. No file of the game, and nothing a machine made out of its program, is in this repository. No code of other projects around this
+game was used, and no leaked material.
 
-- `hogs-formats` reads the files of the game, `hogs-importer` takes them out of an installed copy or GOG's setup program.
-- `hogs-sim` holds the rules of a battle: no picture, no sound, and the same result every time from the same keys.
-- `hogs-render` draws and `hogs-sound` plays it; `hogs-settings` holds the switches and `hogs-host` puts it all into a window.
-- `bink1` plays the films.
+What it consists of, how to build it and what the command line can do: [docs/building.md](docs/building.md).
 
-Tests that need the game's files are marked `ignored`; all others run with `cargo test`.
+## Licences and credits
 
-## If the picture is gone
+- **reSaustralasia:** MIT or Apache-2.0, as you like (`LICENSE-MIT`, `LICENSE-APACHE`). That is about this program only.
+- **HogsFix** by Torisutan (MIT): its list of the PC game's faults told us where to look. <https://github.com/Torisutan/HogsFix>
+- **SDL3** (zlib licence): `LICENCES-SDL3.txt`. **The Rust libraries** inside the program: `LICENCES-OF-LIBRARIES.txt`. Both files are in the downloads.
+- **The AppImage runtime** (MIT), which contains other libraries, is the beginning of the Linux package: `LICENCES-APPIMAGE.txt`, in that download.
+- **Open Sans** and **Noto Sans** (SIL Open Font License 1.1): the letters in the icon and the pictures of `docs/art` are their outlines. `LICENCE-FONTS.txt`.
 
-While the window is put away, the screen locked or the monitor off, a battle stands still and goes on when there are pictures again. In Original it goes
-on behind other windows, as in the shipped game.
+Hogs of War, its name, pictures, sounds and texts belong to their owners. reSaustralasia is a fan project, not affiliated with or endorsed by them.
 
-## Licence
-
-The code is under the MIT License or the Apache License, Version 2.0, as you like: see `LICENSE-MIT` and `LICENSE-APACHE`. That is about this program
-only. The letters in the icon, the logo and the pictures in `docs/art` are outlines of Open Sans and Noto Sans, both under the SIL Open Font License 1.1:
-see `LICENCE-FONTS.txt`. Hogs of War, its name, pictures, sounds and texts belong to their owners.
+*Dismissed. The canteen is open.*
