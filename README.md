@@ -33,8 +33,8 @@ changes nothing in it and copies what it needs into a folder of its own. Nothing
 
 ## Kit inspection
 
-- **The game:** Hogs of War from GOG, in **German or English**: the setup program (`setup_hogs_of_war_2.0.0.6.exe` or `setup_hogs_of_war_german_2.0.0.6.exe`) or the installed game, unchanged. If a patch such as HogsFix was put into it, take
-  the setup program. Other languages, other builds and the CD version are not read yet; the program says so when you try one.
+- **The game:** Hogs of War from GOG, in **English, French, German or Spanish**: the setup program or the installed game, unchanged. Known are the setup programs `setup_hogs_of_war_2.0.0.6.exe`, `setup_hogs_of_war_french_2.0.0.10.exe`,
+  `setup_hogs_of_war_german_2.0.0.6.exe` and `setup_hogs_of_war_spanish_2.0.0.6.exe`. If a patch such as HogsFix was put into your game, take the setup program. Other builds and the CD version are not read; the program says so when you try one.
 - **The computer:** 64-bit Linux (glibc 2.31 or newer, which most distributions since 2020 have) or 64-bit Windows, and a graphics card with Vulkan, Direct3D 12 or OpenGL.
 - **Room:** about 410 MB for the files of the game.
 
@@ -43,7 +43,7 @@ changes nothing in it and copies what it needs into a folder of its own. Nothing
 1. **Windows:** unpack the zip into a folder of its own and start `resaustralasia.exe`. The program is not signed, so Windows may show "Windows protected your PC" at the first start: choose "More info", then "Run anyway".
 
    **Linux:** make the AppImage executable (in most file managers under Properties, or with `chmod +x`) and start it.
-2. Show it GOG's setup program or the folder of the installed game, or drop either on the window. A quarter of a minute later, the pigs are in.
+2. Show it GOG's setup program or the folder of the installed game, or drop either on the window. If it finds several games in a folder, it asks which one you mean. Half a minute later at most, the pigs are in.
 3. Choose your style, Original or Modern, and *Play*. If you have never thrown a grenade with trotters, say yes to the training camp.
 
 You can change the style and every setting later under OPTIONS, SETTINGS.
@@ -82,10 +82,11 @@ On Linux in `~/.local/share/resaustralasia`, on Windows in `%APPDATA%\resaustral
 ## Not in the rations yet
 
 - **No play over a network.**
-- **Only German and English,** and only from GOG.
+- **Only the game from GOG,** not the CD.
+- **French and Spanish** were tried by script only: nobody has played them, and nobody who speaks these languages has read the words that we added (settings, start panel, messages).
 - **Surround was checked by numbers only.** We know of nobody who has heard it on real 5.1 or 7.1 speakers. If something comes from the wrong side, please tell us; SURROUND under OPTIONS, SETTINGS, SOUND switches it off.
 - **Windows** was tried by script on one small office PC, not by hand.
-- **From a slow hard disk,** the picture can stand still for a moment when a line is spoken for the first time.
+- **From a slow hard disk,** the picture can still halt for a moment when a line is spoken in the first seconds of a battle. After that, lines and music are read ahead.
 - **Most missions were played by a script only.** People have played the camp and the first missions in German, and the first mission in English.
 
 What was tried, how, and what that does not prove: [docs/tested.md](docs/tested.md).

@@ -289,4 +289,51 @@ mod tests {
         assert!(was_touched(state(0, 0), state(1, 0)) && was_touched(state(1, 0), state(1, -0x7000)));
         assert!(!was_touched(state(1, 0x7000), state(0, 0x7100)) && !was_touched(state(0, 0), state(0, 0x500)));
     }
+
+    /// Pads that exist only inside this program: two at once, sticks, triggers, buttons, and one is pulled out. Real pads are left alone.
+    #[test]
+    fn two_pads_and_one_is_pulled_out() {
+        // SAFETY: SDL is used by this test alone, on this thread, and given back at its end; the descriptions live through the calls.
+        unsafe {
+            for (hint, value) in [(c"SDL_JOYSTICK_HIDAPI", c"0"), (c"SDL_JOYSTICK_LINUX_CLASSIC", c"0"), (c"SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", c"0x0000/0x0000"), (c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", c"1")] {
+                assert!(SDL_SetHint(hint.as_ptr(), value.as_ptr()));
+            }
+            let mut pads = Pads::open().unwrap();
+            let plug_in = || {
+                let desc = SDL_VirtualJoystickDesc { r#type: SDL_JOYSTICK_TYPE_GAMEPAD.0 as u16, naxes: 6, nbuttons: 15, button_mask: 0x7fff, axis_mask: 0x3f, ..Default::default() };
+                let id = SDL_AttachVirtualJoystick(&desc);
+                assert_ne!(id.0, 0);
+                let stick = SDL_OpenJoystick(id);
+                // Triggers rest at one end of their way.
+                for trigger in [SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER] {
+                    assert!(SDL_SetJoystickVirtualAxis(stick, trigger.0, i16::MIN));
+                }
+                (id, stick)
+            };
+            let (first, second) = (plug_in(), plug_in());
+            pads.poll();
+            let mut now = |change: &dyn Fn()| {
+                change();
+                pads.poll();
+                pads.take(true)
+            };
+            let axis = |pad: *mut SDL_Joystick, axis: SDL_GamepadAxis, way: i16| assert!(SDL_SetJoystickVirtualAxis(pad, axis.0, way));
+            assert_eq!(now(&|| {}).pad, None, "nobody has touched one");
+            let devices = now(&|| axis(first.1, SDL_GAMEPAD_AXIS_LEFTY, i16::MIN));
+            assert_eq!(devices.pad.unwrap().sticks, [0, i16::MIN, 0, 0]);
+            // The second stick and a trigger of the other one: that one counts from now on, and the first one's stick, still held, does not.
+            let devices = now(&|| { axis(second.1, SDL_GAMEPAD_AXIS_RIGHTX, i16::MAX); axis(second.1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, i16::MAX) });
+            assert_eq!(devices.pad, Some(PadState { buttons: button::RIGHT_TRIGGER, sticks: [0, 0, i16::MAX, 0] }));
+            let devices = now(&|| { axis(second.1, SDL_GAMEPAD_AXIS_RIGHTX, 0); axis(second.1, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, i16::MIN) });
+            assert_eq!(devices.pad, Some(PadState::default()), "let go is let go");
+            // The one that lies there is pulled out: nothing happens.
+            let devices = now(&|| { SDL_CloseJoystick(first.1); assert!(SDL_DetachVirtualJoystick(first.0)) });
+            assert_eq!((devices.pad, devices.was_pulled_out), (Some(PadState::default()), false));
+            // The one in the hands, with its stick held: nothing stays held, and it is told once.
+            now(&|| axis(second.1, SDL_GAMEPAD_AXIS_LEFTX, i16::MAX));
+            let devices = now(&|| { SDL_CloseJoystick(second.1); assert!(SDL_DetachVirtualJoystick(second.0)) });
+            assert_eq!((devices.pad, devices.was_pulled_out), (None, true));
+            assert_eq!(now(&|| {}), Devices::default());
+        }
+    }
 }

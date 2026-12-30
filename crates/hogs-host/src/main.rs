@@ -8,7 +8,6 @@ use hogs_formats::ground::Ground;
 use hogs_formats::objects::read_objects;
 use hogs_formats::Folder;
 use hogs_host::app::{looks, nobody, own_folder, since_1970, write_ppm, App, First};
-use hogs_host::choices::Language;
 use hogs_host::first_start::{self, ask_for_game, Before, End};
 use hogs_host::journal;
 use hogs_host::menus::Leads;
@@ -19,7 +18,7 @@ use hogs_host::recording::Replay;
 use hogs_host::script::Script;
 use hogs_host::shape::Shape;
 use hogs_host::show::{Course, Looks, Player, Show};
-use hogs_host::window::{show_trouble, speaks_german, Window};
+use hogs_host::window::{show_trouble, language_of_system, Window};
 use hogs_render::hud::art::{set_hard_letters, set_redrawn_pictures};
 use hogs_render::hud::text::Texts;
 use hogs_render::Screen;
@@ -202,7 +201,7 @@ fn run(options: &Options) -> Result<(), String> {
     let mut script = options.script.as_ref().map(|(folder, text)| Script::new(text, folder)).transpose()?;
     journal::note(&format!("preset {:?}", settings.preset()));
     if !has_game() {
-        let language = if speaks_german() { Language::German } else { Language::English };
+        let language = language_of_system();
         let before = Before { window: &mut window, screen: &mut screen, pads: &mut pads, script: script.as_mut() };
         if ask_for_game(before, (&data, true), language, false)? != End::Brought {
             return Ok(());
@@ -213,6 +212,7 @@ fn run(options: &Options) -> Result<(), String> {
         topic: Default::default(),
         texts: Texts::load(&files)?,
         files: &files,
+        game: data.clone(),
         plays: options.plays.clone().map_or_else(|| own_folder().map(|own| own.join("plays")), Ok)?,
         own: Own::load(&saves.join("player.txt")),
         saves,

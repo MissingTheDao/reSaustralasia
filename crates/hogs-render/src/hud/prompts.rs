@@ -20,15 +20,16 @@ impl Key {
     /// Longer ones first: the end of one is the name of another.
     pub const ALL: [Key; 7] = [Key::Backspace, Key::PageDown, Key::PageUp, Key::Return, Key::Shift, Key::Space, Key::Control];
 
-    fn name(self) -> &'static [u8] {
+    /// The French game has words of its own for two of them, but not in every text.
+    fn names(self) -> &'static [&'static [u8]] {
         match self {
-            Key::Backspace => b"BACKSPACE",
-            Key::PageDown => b"PAGE DOWN",
-            Key::PageUp => b"PAGE UP",
-            Key::Return => b"RETURN",
-            Key::Shift => b"SHIFT",
-            Key::Space => b"SPACE",
-            Key::Control => b"CTRL",
+            Key::Backspace => &[b"BACKSPACE"],
+            Key::PageDown => &[b"PAGE DOWN"],
+            Key::PageUp => &[b"PAGE UP"],
+            Key::Return => &[b"RETURN", b"RETOUR"],
+            Key::Shift => &[b"SHIFT"],
+            Key::Space => &[b"SPACE", b"ESPACE"],
+            Key::Control => &[b"CTRL"],
         }
     }
 }
@@ -62,16 +63,17 @@ pub fn with_buttons(number: i32, words: &[u8], prompts: &Prompts) -> Letters {
     let mut out = Letters::new();
     let mut rest = words;
     while let Some((&letter, behind)) = rest.split_first() {
-        let named = Key::ALL.into_iter().zip(prompts).find(|(key, _)| rest.starts_with(key.name()));
-        let Some((key, Some(sign))) = named.map(|(key, button)| (key, button.and_then(letter_of))) else {
+        let mut names = Key::ALL.into_iter().zip(prompts).flat_map(|(key, button)| key.names().iter().map(move |name| (*name, button)));
+        let named = names.find(|(name, _)| rest.starts_with(name));
+        let Some((name, Some(sign))) = named.map(|(name, button)| (name, button.and_then(letter_of))) else {
             // The name of a key without a button is gone past as a whole, so that no part of it is taken for another.
-            let length = named.map_or(1, |(key, _)| key.name().len());
+            let length = named.map_or(1, |(name, _)| name.len());
             out.push(letter);
             out.extend_from_slice(&behind[..length - 1]);
             rest = &rest[length..];
             continue;
         };
-        rest = &rest[key.name().len()..];
+        rest = &rest[name.len()..];
         if let Some(behind) = rest.strip_prefix(GERMAN) {
             out.extend_from_slice(b"TASTE ");
             rest = behind;
@@ -94,6 +96,8 @@ mod tests {
         let [cross, circle, triangle, l1, r2] = [Button::Cross, Button::Circle, Button::Triangle, Button::L1, Button::R2].map(sign);
         assert_eq!(told("PRESS RETURN BUTTON FOR SKILL MENU AND SPACE TO SELECT."), format!("PRESS {circle} FOR SKILL MENU AND {cross} TO SELECT."));
         assert_eq!(told("HALTE CTRL - MIT DER SPACE-TASTE FEUERST DU."), format!("HALTE {l1} - MIT DER TASTE {cross} FEUERST DU."));
+        assert_eq!(told("APPUIE SUR RETOUR ET SUR ESPACE"), format!("APPUIE SUR {circle} ET SUR {cross}"));
+        assert_eq!(told("PULSA RETURN Y SPACE PARA"), format!("PULSA {circle} Y {cross} PARA"));
         assert_eq!(told("AUF DIE BACKSPACE-TASTE KOMMST"), format!("AUF DIE TASTE {triangle} KOMMST"));
         assert_eq!(told("PAGE UP UND PAGE DOWN"), format!("{r2} UND PAGE DOWN"), "one without a button");
         assert_eq!(with_buttons(52, b"PIGS IN SPACE", &prompts), b"PIGS IN SPACE", "no task");

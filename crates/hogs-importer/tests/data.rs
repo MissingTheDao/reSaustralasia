@@ -10,7 +10,8 @@ fn game() -> PathBuf {
 
 /// A folder of its own for each test, empty at the beginning.
 fn folder(name: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    // One for each language: both games may be tested at the same time.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(std::env::var("HOGS_LANGUAGE").unwrap_or_default()).join(name);
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).unwrap();
     folder
@@ -47,7 +48,7 @@ fn unfold(folder: &Path) {
 #[test]
 fn copies_a_game() {
     let game = Installation::check(&game()).unwrap();
-    let wanted = std::env::var("HOGS_LANGUAGE").expect("HOGS_LANGUAGE has to be German or English");
+    let wanted = std::env::var("HOGS_LANGUAGE").expect("HOGS_LANGUAGE has to be German, English, French or Spanish");
     assert_eq!(format!("{:?}", game.language), wanted);
     let target = folder("copies").join("game");
     fs::create_dir_all(folder("copies").join("game.unfinished/left over")).unwrap();
@@ -86,10 +87,10 @@ fn finds_a_changed_file() {
 fn finds_the_game_below_a_folder() {
     let above = folder("above");
     fs::create_dir_all(above.join("GOG/other")).unwrap();
-    assert_eq!(hogs_importer::find(&above), None);
+    assert!(hogs_importer::find(&above).is_empty());
     link(&game(), &above.join("GOG/Hogs of War"));
-    assert_eq!(hogs_importer::find(&above), Some(above.join("GOG/Hogs of War")));
-    assert_eq!(hogs_importer::find(&game()), Some(game()));
+    assert_eq!(hogs_importer::find(&above), [above.join("GOG/Hogs of War")]);
+    assert_eq!(hogs_importer::find(&game()), [game()]);
 }
 
 /// `HOGS_INSTALLER` names the program from GOG that installs the game of `HOGS_DATA`.

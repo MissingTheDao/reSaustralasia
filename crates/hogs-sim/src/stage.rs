@@ -402,6 +402,10 @@ impl Stage {
 impl World {
     pub fn step_battle(&mut self, parts: &mut dyn Parts) -> Outcome {
         self.stage.keys.now = 0;
+        // The computer says nothing about the stick while it makes a new plan. What it held before must not go on then.
+        if !self.faults.stick_slips {
+            self.stage.stick = 0;
+        }
         self.stage.pause.is_done = false;
         if self.faults.stands_still {
             return self.stand_still(parts);

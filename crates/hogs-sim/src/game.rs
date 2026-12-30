@@ -30,7 +30,10 @@ impl Parts for Game<'_> {
     fn keys(&mut self, world: &mut World, player: usize, moves: bool) -> u32 {
         if !world.stage.players[player].by_computer {
             let (keys, stick) = self.shell.keys(player, moves);
-            world.stage.stick = stick;
+            // Others at the same machine are asked, too. Where they hold their stick is nothing to the pig at play.
+            if player == world.stage.at_play || world.faults.stick_slips {
+                world.stage.stick = stick;
+            }
             return keys;
         }
         let press = computer::press(world, player, self);

@@ -55,6 +55,8 @@ pub enum Face {
     Message,
 }
 
+/// No sheet is longer than this on any side. A card that takes less cannot show the game.
+pub const LONGEST_SHEET: u32 = 8192;
 /// The number of the frame among the weapons.
 pub const FRAME: u8 = 67;
 /// Side of the small map's ground.
@@ -641,7 +643,8 @@ fn cut(image: &Image, [left, top]: [usize; 2], size: [usize; 2]) -> Image {
 /// nothing of its neighbours. `hard` are letters in hard points, not enlarged yet.
 fn sheet(images: Vec<(Picture, Image)>, hard: Vec<(Picture, hard::Letter)>, mut redrawn: Vec<(Picture, Arc<Image>)>, letters: [Vec<Letter>; 2]) -> Art {
     let sheet_width = if redrawn.is_empty() { 1024 } else { 4096 };
-    // The highest first: of a row with pictures of all heights most would stay empty, and older cards take no sheet higher than 8192.
+    // The highest first: of a row with pictures of all heights most would stay empty, and older cards take no sheet higher than
+    // [`LONGEST_SHEET`].
     redrawn.sort_by_key(|(_, image)| std::cmp::Reverse(image.size[1]));
     // Letters with an accent may be wider in hard points.
     let widths: HashMap<Picture, usize> = hard.iter().map(|(picture, letter)| (*picture, letter.image.size[0])).collect();

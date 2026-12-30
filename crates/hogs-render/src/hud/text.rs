@@ -28,6 +28,9 @@ pub fn letters(words: &str) -> Letters {
     words.chars().map(|letter| if letter == 'ß' { letter } else { letter.to_uppercase().next().unwrap_or(letter) }).map(code).collect()
 }
 
+/// Among the letters of a page of the menus.
+pub const NEW_LINE: u8 = b'\n';
+
 /// The texts of the battle, and those of the menus, which hold the names of the pigs.
 #[derive(Debug, Clone, Default)]
 pub struct Texts {
@@ -54,6 +57,17 @@ impl Texts {
     pub fn of_menus(&self, number: i32) -> &[u8] {
         let other = self.others.iter().find(|(its, _)| *its == number);
         other.map_or_else(|| get(&self.menus, number), |(_, letters)| letters)
+    }
+
+    /// A text of the menus as it is written on a page. A stroke stands twice in the file; one with an N behind it begins a new line.
+    pub fn of_page(&self, number: i32) -> Letters {
+        let mut out = Letters::new();
+        let mut letters = self.of_menus(number).iter().copied().peekable();
+        while let Some(letter) = letters.next() {
+            let sign = letters.next_if(|&next| letter == b'/' && matches!(next, b'/' | b'N'));
+            out.push(if sign == Some(b'N') { NEW_LINE } else { letter });
+        }
+        out
     }
 
     /// Puts words and numbers in order into the marks of a text.

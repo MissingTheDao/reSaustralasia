@@ -1,5 +1,6 @@
 //! The window. The only place that talks to SDL.
 
+use crate::choices::Language;
 use crate::mouse::Mouse;
 use crate::shape::Shape;
 use hogs_render::present::WindowHandles;
@@ -61,15 +62,15 @@ impl Window {
     }
 }
 
-/// Whether the player's system speaks German.
-pub fn speaks_german() -> bool {
+/// The language of the player's system, as far as it is one of ours. English for all others.
+pub fn language_of_system() -> Language {
     let mut count = 0;
     // SAFETY: SDL gives a list of so many languages, or null; it is given back once.
     unsafe {
         let languages = SDL_GetPreferredLocales(&mut count);
-        let is_german = !languages.is_null() && count > 0 && CStr::from_ptr((**languages).language).to_bytes() == b"de";
+        let first = if languages.is_null() || count == 0 { Vec::new() } else { CStr::from_ptr((**languages).language).to_bytes().to_vec() };
         SDL_free(languages.cast());
-        is_german
+        Language::of_code(&first)
     }
 }
 

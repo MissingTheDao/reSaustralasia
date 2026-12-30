@@ -465,11 +465,16 @@ fn the_page_of_the_settings_has_room_for_every_word() {
     use hogs_render::pages::menu::settings::SettingsPage;
     use hogs_settings::{Preset, Settings};
     let files = game();
-    let settings = Settings::of(Preset::Modern).unwrap();
-    for language in [Language::German, Language::English] {
+    // With a mix of one's own the style has all its values.
+    let mut settings = Settings::of(Preset::Modern).unwrap();
+    hogs_host::choices::choose(&mut settings, 0, 0, 0);
+    hogs_host::choices::choose(&mut settings, 0, 0, 1);
+    let wide = |language| {
         let page = SettingsPage::load(&files, title(language), topics(&settings, language)).unwrap();
-        assert_eq!(page.too_wide(), None, "{language:?}: these letters");
-    }
+        page.too_wide().iter().map(|letters| format!("{language:?}: {}", String::from_utf8_lossy(letters))).collect::<Vec<_>>()
+    };
+    let all: Vec<String> = Language::ALL.into_iter().flat_map(wide).collect();
+    assert!(all.is_empty(), "{all:?}");
 }
 
 /// All films of the installed language, picture by picture and with their sound, and all lines of speech.

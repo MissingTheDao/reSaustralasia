@@ -3,7 +3,8 @@
 
 use hogs_sim::battle_step::STEP_TIME;
 use hogs_sim::pig::Pig;
-use hogs_sim::world::ThingId;
+use hogs_sim::thing::Kind;
+use hogs_sim::world::{ThingId, World};
 
 use crate::level::Tone;
 use crate::player::Live;
@@ -57,8 +58,6 @@ const NATIONS: [&str; 6] = ["en", "am", "fr", "ge", "ru", "ja"];
 pub fn line_of_pig(pig: &Pig, health: i32, about: About, number: i32) -> Option<String> {
     const WELL: i32 = 25 << 7;
     const WEAK: i32 = 10 << 7;
-    const LINES: i32 = 6;
-    const LAST_PART: i32 = 5;
     let (mut part, mut line) = match about {
         About::Health if health > WELL => (1, number),
         About::Health if health > WEAK => (1, number + 2),
@@ -72,22 +71,59 @@ pub fn line_of_pig(pig: &Pig, health: i32, about: About, number: i32) -> Option<
     if part > LAST_PART {
         part = 1;
     }
+    file_of_pig(pig, part, line)
+}
+
+/// The lines of a pig lie in so many parts of so many lines.
+const LINES: i32 = 6;
+const LAST_PART: i32 = 5;
+
+fn file_of_pig(pig: &Pig, part: i32, line: i32) -> Option<String> {
     let speaker = u32::from(pig.speaker) + 1;
     let nation = NATIONS.get(usize::from(pig.voice))?;
     Some(format!("speech/sku1/pig{speaker:02}/{speaker:02}{nation}{part:02}{line:02}.wav"))
+}
+
+/// Every file a pig can speak from.
+fn files_of_pig(pig: &Pig) -> impl Iterator<Item = String> + '_ {
+    (1..=LAST_PART).flat_map(move |part| (1..=LINES).filter_map(move |line| file_of_pig(pig, part, line)))
+}
+
+/// Every file with speech this battle can need: what is heard first, the pigs or in the camp the sergeant, and then the others. Some of them may not be
+/// there.
+pub fn files_of(world: &World) -> [Vec<String>; 2] {
+    const SERGEANT: i32 = 28;
+    let mut pigs = Vec::new();
+    for &id in &world.pigs {
+        let Kind::Pig(pig) = &world.thing(id).kind else { continue };
+        for file in files_of_pig(pig) {
+            if !pigs.contains(&file) {
+                pigs.push(file);
+            }
+        }
+    }
+    let sergeant = (1..=SERGEANT).map(line_of_sergeant).collect();
+    let (first, second): (Vec<_>, Vec<_>) = if world.battle.training { (sergeant, pigs) } else { (pigs, sergeant) };
+    [first, files_of_commentator().chain(second).collect()]
 }
 
 pub fn line_of_sergeant(number: i32) -> String {
     format!("speech/sku1/train1/tr1_en{number:02}.wav")
 }
 
-/// `about` counts from 0, the lines from 1. There are eight for everything.
+/// The commentator has something to say about so many things, counted from 0, and eight lines for each.
+const LAST_ABOUT: i32 = 21;
+const LINES_ABOUT: i32 = 8;
+
+/// `about` counts from 0, the lines from 1.
 pub fn line_of_commentator(about: i32, number: i32) -> String {
-    const LAST: i32 = 21;
-    const LINES: i32 = 8;
-    let about = if about > LAST { 0 } else { about };
-    let (about, number) = if number > LINES { (about + 1, number - LINES) } else { (about, number) };
+    let about = if about > LAST_ABOUT { 0 } else { about };
+    let (about, number) = if number > LINES_ABOUT { (about + 1, number - LINES_ABOUT) } else { (about, number) };
     format!("speech/sku1/sarge/sgen{:02}{number:02}.wav", about + 1)
+}
+
+fn files_of_commentator() -> impl Iterator<Item = String> {
+    (0..=LAST_ABOUT).flat_map(|about| (1..=LINES_ABOUT).map(move |number| line_of_commentator(about, number)))
 }
 
 /// Steps from the beginning of a line until the battle notices that it is over. The game looks after a line five times a second,
@@ -110,6 +146,31 @@ mod tests {
     fn line(health: i32, about: About, number: i32) -> String {
         let pig = Pig { speaker: 0, voice: 3, ..Pig::default() };
         line_of_pig(&pig, health << 7, about, number).unwrap()
+    }
+
+    /// Whatever a pig is told to say, in whatever state it is, comes from a file that was read ahead.
+    #[test]
+    fn every_line_is_among_the_files() {
+        for (speaker, voice) in [(0, 0), (8, 5), (3, 2)] {
+            let pig = Pig { speaker, voice, ..Pig::default() };
+            let files: Vec<String> = files_of_pig(&pig).collect();
+            assert_eq!(files.len(), 30);
+            for health in [100 << 7, 20 << 7, 1 << 7] {
+                for about in [About::Health, About::Attack, About::Farewell] {
+                    for number in 1..=LINES {
+                        let line = line_of_pig(&pig, health, about, number).unwrap();
+                        assert!(files.contains(&line), "{line}");
+                    }
+                }
+            }
+        }
+        let files: Vec<String> = files_of_commentator().collect();
+        assert_eq!(files.len(), 176);
+        for (about, number) in [(0, 1), (12, 8), (20, 9), (21, 8), (22, 1), (99, 5)] {
+            assert!(files.contains(&line_of_commentator(about, number)), "{about} {number}");
+        }
+        // The makers of the game have no words of their own.
+        assert_eq!(files_of_pig(&Pig { voice: 6, ..Pig::default() }).count(), 0);
     }
 
     #[test]

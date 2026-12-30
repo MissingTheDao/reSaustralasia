@@ -270,7 +270,7 @@ fn what_is_said_about_a_crash_fits_on_the_screen() {
     use hogs_render::hud::text::width;
     let art = Art::load(&game()).unwrap();
     for fault in [Fault::NothingToEnter, Fault::NoGunToFire, Fault::NoGunToSee, Fault::EffectLost] {
-        for language in [Language::German, Language::English] {
+        for language in Language::ALL {
             for (i, line) in crash_notice(language, crash_words(fault), hogs_settings::Setting::NothingStops).iter().enumerate() {
                 let wide = width(&art, if i == 0 { Face::Big } else { Face::Small }, line);
                 assert!(wide < 600.0, "{wide}: {}", String::from_utf8_lossy(line));

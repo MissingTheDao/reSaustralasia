@@ -565,6 +565,8 @@ impl App<'_> {
                 self.window.tell(&match Language::of(hud.texts()) {
                     Language::German => format!("Die Truppe wurde nicht gespeichert. Ist die Platte voll oder der Ordner gesperrt?\n\n{trouble}"),
                     Language::English => format!("The squad was not saved. Is the disk full, or the folder locked?\n\n{trouble}"),
+                    Language::French => format!("L'équipe n'a pas été sauvegardée. Le disque est-il plein, ou le dossier verrouillé ?\n\n{trouble}"),
+                    Language::Spanish => format!("El equipo no se ha guardado. ¿Está lleno el disco, o la carpeta bloqueada?\n\n{trouble}"),
                 });
             }
         }

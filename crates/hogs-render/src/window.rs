@@ -10,6 +10,8 @@ use retro_wgpu::readback::{readback_finish, readback_start};
 use retro_wgpu::wgpu::{self, rwh, CurrentSurfaceTexture as Answer};
 use retro_wgpu::{Backend, Gpu, GpuOptions, Image, Renderer};
 
+use crate::hud::art::LONGEST_SHEET;
+
 /// Why there is no picture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Loss {
@@ -133,6 +135,15 @@ fn mode(waits: bool) -> wgpu::PresentMode {
     if waits { wgpu::PresentMode::AutoVsync } else { wgpu::PresentMode::AutoNoVsync }
 }
 
+/// Whether a card on which no picture has more points to a side than this can hold the sheets of the game. It is asked before anything is shown, for it
+/// would refuse them one by one in the middle of the game otherwise.
+fn has_room(longest: u32) -> Result<(), String> {
+    if longest >= LONGEST_SHEET {
+        return Ok(());
+    }
+    Err(format!("this graphics card is too old: it takes pictures of up to {longest} points to a side, and the game needs {LONGEST_SHEET}"))
+}
+
 impl WindowTarget {
     /// Nothing is shown before [`WindowTarget::begin`].
     ///
@@ -151,6 +162,7 @@ impl WindowTarget {
         // SAFETY: the caller keeps the window.
         let surface = unsafe { surface(&instance, handles) }.map_err(failed)?;
         let gpu = Gpu::create(instance, backend, Some(&surface), options)?;
+        has_room(gpu.device.limits().max_texture_dimension_2d).map_err(failed)?;
         let mut config = surface.get_default_config(&gpu.adapter, size.0.max(1), size.1.max(1)).ok_or_else(|| failed("this card cannot draw into the window".into()))?;
         // The game reckons with colours as the screen shows them.
         let formats = surface.get_capabilities(&gpu.adapter).formats;
@@ -343,6 +355,13 @@ impl WindowTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_without_room_for_the_sheets_is_told_apart() {
+        assert_eq!((has_room(8192), has_room(16384)), (Ok(()), Ok(())));
+        let words = has_room(4096).unwrap_err();
+        assert!(words.contains("4096") && words.contains("8192"), "{words}");
+    }
 
     #[test]
     fn every_loss_has_its_cure() {

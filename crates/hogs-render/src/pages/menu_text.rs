@@ -6,6 +6,7 @@ use hogs_formats::Files;
 
 use crate::hud::art::{Source, FIRST_LETTER};
 use crate::hud::list::Mirror;
+use crate::hud::text::NEW_LINE;
 
 use super::Brush;
 
@@ -99,33 +100,49 @@ impl MenuFonts {
         letter.map_or([0; 2], |letter| [letter.width.into(), letter.height.into()])
     }
 
+    /// Of the widest line.
     pub fn width(&self, font: Font, pieces: &[Piece]) -> i32 {
         let counted = |letter: u8| self.letter_width(font, if letter == b'/' { SLASH_COUNTS_AS } else { letter });
-        let width = |piece: &Piece| match piece {
-            Piece::Letters(letters) => letters.iter().copied().map(counted).sum(),
-            Piece::Picture(_) => COUNTED + APART,
-            Piece::Lower => 0,
-        };
-        pieces.iter().map(width).sum::<i32>() - APART
+        let (mut widest, mut width) = (0, 0);
+        for piece in pieces {
+            match piece {
+                Piece::Letters(letters) => {
+                    for &letter in letters {
+                        (widest, width) = if letter == NEW_LINE { (widest.max(width), 0) } else { (widest, width + counted(letter)) };
+                    }
+                }
+                Piece::Picture(_) => width += COUNTED + APART,
+                Piece::Lower => {}
+            }
+        }
+        widest.max(width) - APART
+    }
+
+    fn centred(&self, font: Font, pieces: &[Piece], [left, room]: [i32; 2]) -> i32 {
+        left + (room - self.width(font, pieces)) / 2
     }
 
     /// Writes a line in the middle of a stretch that begins at `left` and is `room` wide.
     pub(crate) fn write(&self, brush: &mut Brush, font: Font, pieces: &[Piece], [left, y]: [i32; 2], room: i32) {
-        self.write_from(brush, font, pieces, [left + (room - self.width(font, pieces)) / 2, y]);
+        self.write_pressed(brush, font, pieces, [left, y], room, |height| [height, 0]);
     }
 
     /// In the middle of a stretch, on a plate that turns over: `pressed` gives for the height of the letters how many of their upper rows are
     /// left, and how much lower they begin.
     pub(crate) fn write_pressed(&self, brush: &mut Brush, font: Font, pieces: &[Piece], [left, y]: [i32; 2], room: i32, pressed: impl Fn(i32) -> [i32; 2]) {
-        self.write_so(brush, font, pieces, [left + (room - self.width(font, pieces)) / 2, y], pressed);
+        self.write_so(brush, font, pieces, [self.centred(font, pieces, [left, room]), y], Some([left, room]), pressed);
     }
 
     /// Writes from a place to the right, and gives back where the next letter would stand.
     pub(crate) fn write_from(&self, brush: &mut Brush, font: Font, pieces: &[Piece], at: [i32; 2]) -> i32 {
-        self.write_so(brush, font, pieces, at, |height| [height, 0])
+        self.write_so(brush, font, pieces, at, None, |height| [height, 0])
     }
 
-    fn write_so(&self, brush: &mut Brush, font: Font, pieces: &[Piece], [mut x, mut y]: [i32; 2], pressed: impl Fn(i32) -> [i32; 2]) -> i32 {
+    /// `middle`: the stretch in whose middle a new line stands. Without one it begins below the first.
+    fn write_so(&self, brush: &mut Brush, font: Font, pieces: &[Piece], [first, mut y]: [i32; 2], middle: Option<[i32; 2]>, pressed: impl Fn(i32) -> [i32; 2]) -> i32 {
+        /// The original counts a letter of its sign for a new line as a part of that line, so it stands a little too far to the left.
+        const COUNTED_IN: u8 = b'N';
+        let mut x = first;
         const PICTURES_HIGHER: i32 = 2;
         const LOWER: i32 = 2;
         for piece in pieces {
@@ -136,7 +153,13 @@ impl MenuFonts {
                     x += brush.size(*picture)[0] as i32 + APART;
                 }
                 Piece::Letters(letters) => {
-                    for &letter in letters {
+                    for (i, &letter) in letters.iter().enumerate() {
+                        if letter == NEW_LINE {
+                            let line = [&[COUNTED_IN], &letters[i + 1..]].concat();
+                            x = middle.map_or(first, |middle| self.centred(font, &[Piece::Letters(line)], middle));
+                            y += self.line(font);
+                            continue;
+                        }
                         if let Some(number) = letter.checked_sub(FIRST_LETTER).filter(|&number| usize::from(number) < self.table(font).len()) {
                             let picture = self.picture(font, number.into());
                             let [width, height] = brush.size(picture);
@@ -176,6 +199,26 @@ mod tests {
         let at: Vec<[f32; 2]> = brush.finish().iter().map(|quad| quad.corners[0].at).collect();
         assert_eq!(at, [[150.0, 48.0], [185.0, 50.0], [195.0, 50.0]]);
         assert_eq!((fonts.line(Font::Small), fonts.line(Font::Large)), (17, 31));
+    }
+
+    #[test]
+    fn a_new_line_is_centred_by_itself() {
+        let fonts = MenuFonts::for_tests(0);
+        let texts = crate::hud::text::Texts { menus: vec![b"ABCD/NE//F".to_vec()], ..Default::default() };
+        let words = [Piece::Letters(texts.of_page(0))];
+        assert_eq!(words, [Piece::Letters(b"ABCD\nE/F".to_vec())]);
+        assert_eq!(fonts.width(Font::Small, &words), 37, "the longer one");
+        let art = Art::for_tests(&(0..400).map(|i| (Picture::Page(i), 7, 16)).collect::<Vec<_>>());
+        let places = |middle: bool| {
+            let mut brush = Brush::new(&art, (640, 480), Order::Up);
+            if middle { fonts.write(&mut brush, Font::Small, &words, [100, 50], 137) } else { fonts.write_from(&mut brush, Font::Small, &words, [100, 50]); }
+            let quads = brush.finish();
+            assert_eq!(quads.len(), 7);
+            [0, 4].map(|i| quads[i].corners[0].at)
+        };
+        // Below, a letter N is counted in: four letters, so both begin at the same place.
+        assert_eq!(places(true), [[150.0, 50.0], [150.0, 67.0]]);
+        assert_eq!(places(false), [[100.0, 50.0], [100.0, 67.0]]);
     }
 
     #[test]

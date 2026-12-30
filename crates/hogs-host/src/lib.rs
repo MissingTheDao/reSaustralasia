@@ -1,6 +1,7 @@
 //! The program around the game.
 
 pub mod app;
+pub mod background;
 pub mod career;
 pub mod choices;
 pub mod clock;

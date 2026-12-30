@@ -368,11 +368,9 @@ fn corner(at: [i32; 2], page: [i32; 2]) -> [i32; 2] {
     [at[0] + page[0], at[1] + page[1]]
 }
 
-/// A text as it is written. A slash stands twice in the game's texts.
+/// A text as it is written.
 fn words(texts: &Texts, number: i32) -> Letters {
-    let mut letters = texts.of_menus(number).to_vec();
-    letters.dedup_by(|one, before| *one == b'/' && *before == b'/');
-    letters
+    texts.of_page(number)
 }
 
 fn with_number(texts: &Texts, number: i32, value: usize) -> Letters {

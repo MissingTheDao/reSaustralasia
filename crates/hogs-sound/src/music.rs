@@ -47,6 +47,14 @@ impl Default for Music {
     }
 }
 
+fn file_of(track: i32) -> String {
+    format!("music/track{track:02}.ogg")
+}
+
+pub fn files() -> impl Iterator<Item = String> {
+    TRACKS.map(file_of)
+}
+
 /// The tracks an order means.
 fn tracks(manner: Manner, first: i32, then: i32) -> VecDeque<i32> {
     if !TRACKS.contains(&first) || !TRACKS.contains(&then) {
@@ -78,7 +86,7 @@ impl Music {
         }
         self.playing = None;
         let number = self.waiting.pop_front()?;
-        let name = format!("music/track{number:02}.ogg");
+        let name = file_of(number);
         let track = files.read(&name).and_then(Track::open);
         match track {
             Ok(track) => {

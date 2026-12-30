@@ -431,6 +431,13 @@ impl<'f> Sound<'f> {
     }
 }
 
+/// Every file that can be asked for in the middle of this battle, in the order in which it is good to have it: speech and music. The sounds of the battle
+/// are read before it begins.
+pub fn files_of_battle(world: &World) -> Vec<String> {
+    let [first, others] = speech::files_of(world);
+    first.into_iter().chain(music::files()).chain(others).collect()
+}
+
 fn open_player(output: Output) -> Result<Player, String> {
     const RATE: u32 = 44_100;
     match output {

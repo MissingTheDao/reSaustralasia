@@ -212,7 +212,7 @@ impl App<'_> {
             let Some(wanted) = self.show(&mut levels, hud)? else { return Ok(None) };
             if matches!(wanted, Wanted::LevelChosen | Wanted::EnterCode) {
                 self.keep_picture()?;
-                return self.tell_crash(["Hier beginnt ein Kampf ohne Spieler.", "A battle without players begins here."], Setting::CampaignEnds);
+                return self.tell_crash(["Hier beginnt ein Kampf ohne Spieler.", "A battle without players begins here.", "Ici commence un combat sans joueurs.", "Aquí empieza un combate sin jugadores."], Setting::CampaignEnds);
             }
             match self.ask(About::Leaving, hud)? {
                 None => return Ok(None),

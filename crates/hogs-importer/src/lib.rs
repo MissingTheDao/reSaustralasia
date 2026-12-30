@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 pub enum Language {
     German,
     English,
+    French,
+    Spanish,
 }
 
 /// A folder of the game, or its program. The hash covers names and contents of all files in it.
@@ -49,6 +51,14 @@ const LANGUAGES: &[(Language, [Part; 2])] = &[
         Part { name: "language", files: 178, hash: "fd675cd54c48064db2e6f844322805f65827f8635c56e0322b0843874b21a935" },
         Part { name: "speech", files: 1823, hash: "ae51ede87131c968b2a45d298a4142b74851f2f38ef6fe2f5a3b8132e56dd2ec" },
     ]),
+    (Language::French, [
+        Part { name: "language", files: 178, hash: "5c92c88eb079714aa61545b2570a3973ffe978eb56cf3d906845304717dd95c6" },
+        Part { name: "speech", files: 1823, hash: "890c1bdbe1eef4ad85c5c5ee691fccbe520f7f852963d34dfb495a816053ebd0" },
+    ]),
+    (Language::Spanish, [
+        Part { name: "language", files: 178, hash: "fc305760f267e715755d6551fab4c0556c4337da43f4052c9e94c7757d7f54ba" },
+        Part { name: "speech", files: 1823, hash: "4f0e73c55cfbf212121feacabebb5430080edbadb9be58634f88a2e98ea37932" },
+    ]),
 ];
 
 #[derive(Debug)]
@@ -65,7 +75,7 @@ pub enum Error {
     NoInstaller,
     /// It installs something with the way of GOG, but it is none of those that are known.
     UnknownInstaller,
-    /// Whole, but in a language that is not read yet.
+    /// Whole, but with texts or speech that are none of the known languages.
     OtherLanguage,
     /// Two files whose names differ only in capital letters.
     SameName(String),
@@ -83,8 +93,8 @@ impl fmt::Display for Error {
             }
             Error::MixedLanguages => write!(f, "texts and speech are of different languages"),
             Error::NoInstaller => write!(f, "this is not the program from GOG that installs Hogs of War, or it is damaged"),
-            Error::UnknownInstaller => write!(f, "this setup program is not known here. Known are setup_hogs_of_war_2.0.0.6 (English) and setup_hogs_of_war_german_2.0.0.6"),
-            Error::OtherLanguage => write!(f, "only the German and the English game can be read, and not other languages or changed texts"),
+            Error::UnknownInstaller => write!(f, "this setup program is not known here. Known are setup_hogs_of_war 2.0.0.6 (English), german_2.0.0.6, spanish_2.0.0.6 and french_2.0.0.10"),
+            Error::OtherLanguage => write!(f, "texts or speech are not those of the German, English, French or Spanish game as GOG delivers it"),
             Error::SameName(name) => write!(f, "there are two files \"{name}\""),
             Error::TargetExists(path) => write!(f, "{} exists already", path.display()),
         }
@@ -203,17 +213,20 @@ fn write(path: &Path, contents: &[u8]) -> Result<(), Error> {
     fs::write(path, contents).map_err(|e| Error::File(path.to_path_buf(), e))
 }
 
-/// The folder of the game: this one or one below it, not deeper than two steps. Which game it is, is not checked here.
-pub fn find(folder: &Path) -> Option<PathBuf> {
-    fn within(folder: &Path, depth: usize) -> Option<PathBuf> {
+/// The folders of the game: this one or those below it, not deeper than two steps, in the order of their names. Which game each is, is not checked here.
+pub fn find(folder: &Path) -> Vec<PathBuf> {
+    fn within(folder: &Path, depth: usize, found: &mut Vec<PathBuf>) {
         // What may not be read does not have it.
-        let inside = entries(folder).ok()?;
+        let Ok(inside) = entries(folder) else { return };
         if inside.contains_key(PROGRAM.name) {
-            return Some(folder.to_path_buf());
+            found.push(folder.to_path_buf());
+        } else if depth > 0 {
+            inside.values().filter(|path| path.is_dir()).for_each(|path| within(path, depth - 1, found));
         }
-        inside.values().filter(|path| depth > 0 && path.is_dir()).find_map(|path| within(path, depth - 1))
     }
-    within(folder, 2)
+    let mut found = Vec::new();
+    within(folder, 2, &mut found);
+    found
 }
 
 fn read(path: &Path) -> Result<Vec<u8>, Error> {

@@ -35,6 +35,9 @@ pub enum Fault {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Faults {
+    /// Only for recordings of version 0.1.0: the stick of whoever waits while the computer is at play pushed the computer's pig around, and one step did not
+    /// begin with the stick let go.
+    pub stick_slips: bool,
     pub repairs: Repairs,
     /// Nothing goes on any more; only the menu of the pause still answers, which is ours.
     pub stands_still: bool,

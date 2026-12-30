@@ -161,13 +161,13 @@ impl SettingsPage {
         })
     }
 
-    /// The first row whose name and longest value do not fit beside each other, for tests.
-    pub fn too_wide(&self) -> Option<Letters> {
+    /// The rows whose name and longest value do not fit beside each other, for tests.
+    pub fn too_wide(&self) -> Vec<Letters> {
         const BETWEEN: i32 = 6;
         let width = |letters: &Letters| self.sheet.fonts.width(Font::Bright, &[Piece::Letters(letters.clone())]);
         let room = on_screen([ROOM[1], 0])[0] - on_screen([ROOM[0], 0])[0];
         let rows = self.topics.iter().flat_map(|topic| &topic.rows);
-        rows.into_iter().find(|row| width(&row.name) + row.values.iter().map(width).max().unwrap_or(0) + BETWEEN > room).map(|row| row.name.clone())
+        rows.filter(|row| width(&row.name) + row.values.iter().map(width).max().unwrap_or(0) + BETWEEN > room).map(|row| row.name.clone()).collect()
     }
 }
 

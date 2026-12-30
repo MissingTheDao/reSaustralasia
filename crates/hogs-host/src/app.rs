@@ -2,7 +2,7 @@
 
 use std::cell::Cell;
 use std::fs::File;
-use std::io::{BufWriter, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -28,10 +28,11 @@ use hogs_sim::thing::Kind;
 use hogs_sim::pig::Pig;
 use hogs_sim::turns::squad;
 use hogs_sim::world::World;
-use hogs_sound::{Manner, Output, Sound};
+use hogs_sound::{files_of_battle, Manner, Output, Sound};
 
+use crate::background::{Ahead, Paper};
 use crate::career::{at_place, Left};
-use crate::choices::{name_of, Language};
+use crate::choices::{name_of, Language, Words};
 use crate::first_start::{ask_for_game, Before, End};
 use crate::menus::Goes;
 use crate::journal;
@@ -50,6 +51,8 @@ use crate::window::{Events, Window};
 /// What is needed all the time. The order matters: what is dropped last has been opened first.
 pub struct App<'f> {
     pub files: &'f dyn Files,
+    /// Where they lie.
+    pub game: PathBuf,
     pub plays: PathBuf,
     /// The folder in which squads are kept.
     pub saves: PathBuf,
@@ -472,7 +475,7 @@ impl<'f> App<'f> {
 
     /// Says over the still picture where the shipped game crashes and which setting prevents it, and waits for a key, a button or the mouse. Nothing: the
     /// window was closed.
-    pub(crate) fn tell_crash(&mut self, words: [&str; 2], setting: Setting) -> Result<Option<()>, String> {
+    pub(crate) fn tell_crash(&mut self, words: Words, setting: Setting) -> Result<Option<()>, String> {
         /// A key pressed in the heat of the battle does not count.
         const UNSEEN: u32 = 700;
         let hud = self.hud()?;
@@ -550,6 +553,8 @@ impl<'f> App<'f> {
             output => output,
         };
         let mut show = Show::begin(&mut self.screen, self.files, beginning, player, output, looks)?;
+        // Until the battle is over.
+        let _ahead = Ahead::read(files_of_battle(&show.world).iter().map(|file| self.game.join(file)).collect());
         let (manner, steps_back) = self.music();
         show.sound.set_music(manner, steps_back);
         show.sound.set_mono(self.own.sound.mode == Mode::Mono);
@@ -659,21 +664,23 @@ impl<'f> App<'f> {
 }
 
 /// What is written where the shipped game crashes.
-pub fn crash_notice(language: Language, words: [&str; 2], setting: Setting) -> [Letters; 4] {
+pub fn crash_notice(language: Language, words: Words, setting: Setting) -> [Letters; 4] {
     let (words, name) = (words[language as usize], name_of(setting, language));
     match language {
         Language::German => ["Das Original stürzt hier ab", words, "", &format!("In den Einstellungen verhindert das: {name}")].map(letters),
         Language::English => ["The original crashes here", words, "", &format!("A setting prevents this: {name}")].map(letters),
+        Language::French => ["L'original plante ici", words, "", &format!("Un réglage l'évite : {name}")].map(letters),
+        Language::Spanish => ["El original falla aquí", words, "", &format!("Un ajuste lo evita: {name}")].map(letters),
     }
 }
 
 /// What the shipped game takes hold of where it crashes, in German and in English.
-pub fn crash_words(fault: Fault) -> [&'static str; 2] {
+pub fn crash_words(fault: Fault) -> Words {
     match fault {
-        Fault::NothingToEnter => ["Ein Schwein steigt ein, wo nichts ist.", "A pig climbs into nothing."],
-        Fault::NoGunToFire => ["Ein Geschütz feuert, das es nicht gibt.", "A gun is fired that is not there."],
-        Fault::NoGunToSee => ["Der Blick geht durch ein Visier, das es nicht gibt.", "The view goes through a sight that is not there."],
-        Fault::EffectLost => ["Bei zu vielen Explosionen ging eine verloren.", "One of too many explosions got lost."],
+        Fault::NothingToEnter => ["Ein Schwein steigt ein, wo nichts ist.", "A pig climbs into nothing.", "Un cochon monte dans le vide.", "Un cerdo se sube a la nada."],
+        Fault::NoGunToFire => ["Ein Geschütz feuert, das es nicht gibt.", "A gun is fired that is not there.", "Un canon absent fait feu.", "Dispara un cañón que no existe."],
+        Fault::NoGunToSee => ["Der Blick geht durch ein Visier, das es nicht gibt.", "The view goes through a sight that is not there.", "La vue passe par un viseur absent.", "La vista pasa por una mira que no existe."],
+        Fault::EffectLost => ["Bei zu vielen Explosionen ging eine verloren.", "One of too many explosions got lost.", "Trop d'explosions : l'une s'est perdue.", "Demasiadas explosiones: una se perdió."],
     }
 }
 
@@ -707,49 +714,18 @@ pub fn beginning(mission: i32, nation: usize, seed: u32, computers_walk: bool, r
     Beginning { choice: Choice { mission, simple_weapons: false, recipe: None, enemy_is_perfect: false, squads, party: None, seed: lot.draw() as u32 ^ seed }, computers_walk, repairs, has_speech: sound.has_speech, volumes: sound.percent(), names: Vec::new() }
 }
 
-/// Where a play is written down. If that does not work, as on a full disk, the battle goes on all the same, and only cannot be watched later.
-struct Paper(Option<BufWriter<File>>);
-
-impl Paper {
-    fn open(file: &Path) -> std::io::Result<File> {
-        file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-        File::create_new(file)
-    }
-
-    fn try_to(&mut self, what: impl FnOnce(&mut BufWriter<File>) -> std::io::Result<()>) {
-        if let Some(Err(e)) = self.0.as_mut().map(what) {
-            journal::note(&format!("this battle is not written down any further: {e}"));
-            // What still waits in there is lost, too.
-            if let Some(out) = self.0.take() {
-                drop(out.into_parts());
-            }
-        }
-    }
-}
-
-impl Write for Paper {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.try_to(|out| out.write_all(bytes));
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        self.try_to(BufWriter::flush);
-        Ok(())
-    }
-}
-
 /// Opens the file into which a play is written, with the time and the map in its name.
 fn record(folder: &Path, beginning: &Beginning, seconds: u64) -> Recorder<Box<dyn Write>> {
     let map = map_name(beginning.choice.mission).unwrap_or("map");
     let file = folder.join(format!("{seconds}-{map}.hogsplay"));
-    let paper = match Paper::open(&file) {
+    let paper = match std::fs::create_dir_all(folder).and_then(|()| File::create_new(&file)) {
         Ok(out) => {
             journal::note(&format!("this battle is written down in {}", file.display()));
-            Paper(Some(BufWriter::new(out)))
+            Paper::on(out)
         }
         Err(e) => {
             journal::note(&format!("this battle is not written down: {}: {e}", file.display()));
-            Paper(None)
+            Paper::default()
         }
     };
     Recorder::begin(Box::new(paper) as Box<dyn Write>, beginning).expect("this paper has no errors")
@@ -783,11 +759,9 @@ mod tests {
     #[test]
     #[cfg(target_os = "linux")]
     fn a_full_disk_does_not_end_a_battle() {
-        let mut paper = Paper(Some(BufWriter::new(File::create("/dev/full").unwrap())));
-        paper.write_all(b"one step").unwrap();
-        paper.flush().unwrap();
-        assert!(paper.0.is_none());
+        let mut paper = Paper::on(File::create("/dev/full").unwrap());
         paper.write_all(&[0; 100_000]).unwrap();
+        drop(paper);
         let beginning = beginning(1, 0, 7, true, Repairs::default(), SoundSettings::default());
         // Nobody can make a folder there.
         record(Path::new("/proc/nowhere"), &beginning, 0).end().unwrap();

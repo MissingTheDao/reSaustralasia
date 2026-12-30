@@ -4,20 +4,41 @@ use hogs_render::hud::text::{letters, Letters, Texts};
 use hogs_render::pages::menu::settings::{Row, Topic};
 use hogs_settings::{Preset, Setting, Settings};
 
-/// German and English.
-type Words = [&'static str; 2];
+/// German, English, French and Spanish, in the order of [`Language`].
+pub type Words = [&'static str; 4];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     German,
     English,
+    French,
+    Spanish,
 }
 
 impl Language {
+    pub const ALL: [Language; 4] = [Language::German, Language::English, Language::French, Language::Spanish];
+
     /// Of the game, by its own word for "yes".
     pub fn of(texts: &Texts) -> Language {
         const YES: i32 = 183;
-        if texts.get(YES) == b"JA" { Language::German } else { Language::English }
+        let yes = texts.get(YES);
+        let is = |words: &str| yes == letters(words);
+        match () {
+            _ if is("ja") => Language::German,
+            _ if is("oui") => Language::French,
+            _ if is("sí") || is("si") => Language::Spanish,
+            _ => Language::English,
+        }
+    }
+
+    /// By the two letters with which systems name it.
+    pub fn of_code(code: &[u8]) -> Language {
+        match code {
+            b"de" => Language::German,
+            b"fr" => Language::French,
+            b"es" => Language::Spanish,
+            _ => Language::English,
+        }
     }
 
     fn word(self, words: Words) -> Letters {
@@ -25,7 +46,7 @@ impl Language {
     }
 }
 
-pub const TITLE: Words = ["Einstellungen", "Settings"];
+pub const TITLE: Words = ["Einstellungen", "Settings", "Réglages", "Ajustes"];
 
 /// A setting by its name, and what its values are called, in the order they have in the table.
 struct Choice {
@@ -34,7 +55,7 @@ struct Choice {
     values: &'static [Words],
 }
 
-const SWITCH: &[Words] = &[["aus", "off"], ["an", "on"]];
+const SWITCH: &[Words] = &[["aus", "off", "non", "no"], ["an", "on", "oui", "sí"]];
 
 const fn choice(setting: Setting, name: Words, values: &'static [Words]) -> Choice {
     Choice { setting, name, values }
@@ -42,51 +63,51 @@ const fn choice(setting: Setting, name: Words, values: &'static [Words]) -> Choi
 
 /// The last topic stands by itself and has the presets.
 const TOPICS: [(Words, &[Choice]); 5] = [
-    (["Bild", "Picture"], &[
-        choice(Setting::WindowMode, ["Fenster", "Window"], &[["normal", "normal"], ["Vollbild", "full screen"]]),
-        choice(Setting::Wide, ["Breitbild", "Widescreen"], SWITCH),
-        choice(Setting::PictureRate, ["Bildrate", "Frame rate"], &[
-            ["25", "25"], ["30", "30"], ["60", "60"], ["120", "120"], ["144", "144"], ["165", "165"], ["240", "240"], ["320", "320"], ["Bildschirm", "screen"],
-            ["unbegrenzt", "unlimited"],
+    (["Bild", "Picture", "Image", "Imagen"], &[
+        choice(Setting::WindowMode, ["Fenster", "Window", "Fenêtre", "Ventana"], &[["normal", "normal", "normale", "normal"], ["Vollbild", "full screen", "plein écran", "completa"]]),
+        choice(Setting::Wide, ["Breitbild", "Widescreen", "Écran large", "Panorámica"], SWITCH),
+        choice(Setting::PictureRate, ["Bildrate", "Frame rate", "Fluidité", "Fluidez"], &[
+            ["25", "25", "25", "25"], ["30", "30", "30", "30"], ["60", "60", "60", "60"], ["120", "120", "120", "120"], ["144", "144", "144", "144"], ["165", "165", "165", "165"], ["240", "240", "240", "240"], ["320", "320", "320", "320"], ["Bildschirm", "screen", "écran", "pantalla"],
+            ["unbegrenzt", "unlimited", "illimité", "sin límite"],
         ]),
-        choice(Setting::Points, ["Bildpunkte", "Pixels"], &[["fein", "fine"], ["PlayStation", "PlayStation"]]),
-        choice(Setting::Edges, ["Kanten", "Edges"], &[["stufig", "rough"], ["glatt", "smooth"]]),
-        choice(Setting::Letters, ["Schrift", "Letters"], &[["weich", "soft"], ["scharf", "sharp"]]),
-        choice(Setting::Drawings, ["Zeichnungen", "Drawings"], &[["weich", "soft"], ["scharf", "sharp"]]),
-        choice(Setting::Light, ["Licht", "Light"], &[["PC", "PC"], ["PlayStation", "PlayStation"]]),
-        choice(Setting::Haze, ["Dunst", "Haze"], SWITCH),
+        choice(Setting::Points, ["Bildpunkte", "Pixels", "Pixels", "Píxeles"], &[["fein", "fine", "fins", "finos"], ["PlayStation", "PlayStation", "PlayStation", "PlayStation"]]),
+        choice(Setting::Edges, ["Kanten", "Edges", "Contours", "Bordes"], &[["stufig", "rough", "bruts", "toscos"], ["glatt", "smooth", "lissés", "suaves"]]),
+        choice(Setting::Letters, ["Schrift", "Letters", "Lettres", "Letras"], &[["weich", "soft", "douces", "suaves"], ["scharf", "sharp", "nettes", "nítidas"]]),
+        choice(Setting::Drawings, ["Zeichnungen", "Drawings", "Dessins", "Dibujos"], &[["weich", "soft", "doux", "suaves"], ["scharf", "sharp", "nets", "nítidos"]]),
+        choice(Setting::Light, ["Licht", "Light", "Lumière", "Luz"], &[["PC", "PC", "PC", "PC"], ["PlayStation", "PlayStation", "PlayStation", "PlayStation"]]),
+        choice(Setting::Haze, ["Dunst", "Haze", "Brume", "Bruma"], SWITCH),
     ]),
-    (["Ton", "Sound"], &[
-        choice(Setting::MusicUnderSpeech, ["Musik bei Rede", "Music ducking"], &[["laut", "off"], ["leiser", "on"]]),
-        choice(Setting::Surround, ["Surround", "Surround"], &[["wie Stereo", "as stereo"], ["echt", "real"]]),
-        choice(Setting::FilmVolume, ["Filme", "Film volume"], &[["volle Kraft", "full"], ["wie gewählt", "as set"]]),
+    (["Ton", "Sound", "Son", "Sonido"], &[
+        choice(Setting::MusicUnderSpeech, ["Musik bei Rede", "Music ducking", "Fond musical", "Música y voz"], &[["laut", "off", "forte", "alta"], ["leiser", "on", "basse", "baja"]]),
+        choice(Setting::Surround, ["Surround", "Surround", "Surround", "Surround"], &[["wie Stereo", "as stereo", "stéréo", "estéreo"], ["echt", "real", "réel", "real"]]),
+        choice(Setting::FilmVolume, ["Filme", "Film volume", "Films", "Películas"], &[["volle Kraft", "full", "à fond", "máximo"], ["wie gewählt", "as set", "réglé", "ajustado"]]),
     ]),
-    (["Bedienung", "Controls"], &[
-        choice(Setting::RightButton, ["Knopf B", "Button B"], &[["Ja", "yes"], ["Zurück", "back"]]),
-        choice(Setting::Prompts, ["Tasten in Texten", "Keys in texts"], &[["PC", "PC"], ["Pad", "pad"]]),
-        choice(Setting::Help, ["Hilfe", "Help"], SWITCH),
-        choice(Setting::PauseMenu, ["Pause", "Pause"], &[["träge", "slow"], ["sofort", "at once"]]),
-        choice(Setting::MenuSpeed, ["Menütempo", "Menu speed"], &[["25", "25"], ["50", "50"], ["60", "60"]]),
+    (["Bedienung", "Controls", "Commandes", "Controles"], &[
+        choice(Setting::RightButton, ["Knopf B", "Button B", "Bouton B", "Botón B"], &[["Ja", "yes", "oui", "sí"], ["Zurück", "back", "retour", "atrás"]]),
+        choice(Setting::Prompts, ["Tasten in Texten", "Keys in texts", "Voir touches", "Ver teclas"], &[["PC", "PC", "PC", "PC"], ["Pad", "pad", "manette", "mando"]]),
+        choice(Setting::Help, ["Hilfe", "Help", "Aide", "Ayuda"], SWITCH),
+        choice(Setting::PauseMenu, ["Pause", "Pause", "Pause", "Pausa"], &[["träge", "slow", "lente", "lenta"], ["sofort", "at once", "immédiate", "inmediata"]]),
+        choice(Setting::MenuSpeed, ["Menütempo", "Menu speed", "Vitesse menus", "Ritmo menús"], &[["25", "25", "25", "25"], ["50", "50", "50", "50"], ["60", "60", "60", "60"]]),
     ]),
-    (["Spiel", "Game"], &[
-        choice(Setting::ComputersWalk, ["Gegner laufen", "Enemies walk"], SWITCH),
-        choice(Setting::InBackground, ["Im Hintergrund", "Background"], &[["weiter", "runs on"], ["Pause", "pauses"]]),
+    (["Spiel", "Game", "Jeu", "Juego"], &[
+        choice(Setting::ComputersWalk, ["Gegner laufen", "Enemies walk", "Ennemis mobiles", "Enemigos andan"], SWITCH),
+        choice(Setting::InBackground, ["Im Hintergrund", "Background", "Arrière-plan", "Segundo plano"], &[["weiter", "runs on", "continue", "sigue"], ["Pause", "pauses", "pause", "pausa"]]),
     ]),
     // What was a fault of the shipped game.
-    (["Korrekturen", "Fixes"], &[
-        choice(Setting::NearGround, ["Boden vorn", "Near ground"], &[["aus", "off"], ["an", "on"]]),
-        choice(Setting::TidyPages, ["Texte", "Texts"], SWITCH),
-        choice(Setting::RecruitFaces, ["Gesichter", "Faces"], &[["aus", "off"], ["an", "on"]]),
-        choice(Setting::Music, ["Musik", "Music"], &[["aus", "off"], ["an", "on"]]),
-        choice(Setting::LastMissionAgain, ["Letzte Mission", "Last mission"], SWITCH),
-        choice(Setting::CampaignEnds, ["Feldzugende", "Campaign end"], SWITCH),
-        choice(Setting::CampEnds, ["Lagerende", "Camp end"], SWITCH),
-        choice(Setting::NothingStops, ["Absturzschutz", "Crash guard"], SWITCH),
+    (["Korrekturen", "Fixes", "Corrections", "Arreglos"], &[
+        choice(Setting::NearGround, ["Boden vorn", "Near ground", "Sol proche", "Suelo cercano"], &[["aus", "off", "non", "no"], ["an", "on", "oui", "sí"]]),
+        choice(Setting::TidyPages, ["Texte", "Texts", "Textes", "Textos"], SWITCH),
+        choice(Setting::RecruitFaces, ["Gesichter", "Faces", "Visages", "Caras"], &[["aus", "off", "non", "no"], ["an", "on", "oui", "sí"]]),
+        choice(Setting::Music, ["Musik", "Music", "Musique", "Música"], &[["aus", "off", "non", "no"], ["an", "on", "oui", "sí"]]),
+        choice(Setting::LastMissionAgain, ["Letzte Mission", "Last mission", "Dernière mission", "Última misión"], SWITCH),
+        choice(Setting::CampaignEnds, ["Feldzugende", "Campaign end", "Fin campagne", "Fin de campaña"], SWITCH),
+        choice(Setting::CampEnds, ["Lagerende", "Camp end", "Fin du camp", "Fin campamento"], SWITCH),
+        choice(Setting::NothingStops, ["Absturzschutz", "Crash guard", "Anti-plantage", "Antifallos"], SWITCH),
     ]),
 ];
 
-const STYLE: Words = ["Stil", "Style"];
-const PRESETS: [(Preset, Words); 3] = [(Preset::Original, ["Original", "original"]), (Preset::Modern, ["Modern", "modern"]), (Preset::Custom, ["eigener", "own"])];
+const STYLE: Words = ["Stil", "Style", "Style", "Estilo"];
+const PRESETS: [(Preset, Words); 3] = [(Preset::Original, ["Original", "original", "original", "original"]), (Preset::Modern, ["Modern", "modern", "moderne", "moderno"]), (Preset::Custom, ["eigener", "own", "personnel", "propio"])];
 
 /// One's own mix is there as soon as it has come about.
 fn styles(settings: &Settings) -> &'static [(Preset, Words)] {
@@ -121,7 +142,7 @@ pub fn choose(settings: &mut Settings, topic: usize, row: usize, value: usize) {
 
 /// Title and lines of the panel before the game.
 pub fn launcher(settings: &Settings, language: Language) -> [Letters; 5] {
-    const LINES: [Words; 4] = [["Frontschweine", "Hogs of War"], ["Spielen", "Play"], ["Spieldaten", "Game files"], ["Beenden", "Quit"]];
+    const LINES: [Words; 4] = [["Frontschweine", "Hogs of War", "Cochons de guerre", "Marranos"], ["Spielen", "Play", "Jouer", "Jugar"], ["Spieldaten", "Game files", "Fichiers du jeu", "Archivos"], ["Beenden", "Quit", "Quitter", "Salir"]];
     let [title, play, files, quit] = LINES.map(|words| language.word(words));
     let is = settings.preset();
     let (_, style) = PRESETS.iter().find(|(preset, _)| *preset == is).expect("every preset has its word");

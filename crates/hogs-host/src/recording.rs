@@ -16,11 +16,13 @@ use hogs_sim::world::{ThingId, World};
 
 const MARK: &[u8; 8] = b"HOGSPLAY";
 /// Goes up when the format changes, or the battle in such a way that old plays would run differently.
-const VERSION: u32 = 8;
+const VERSION: u32 = 9;
 /// In plays of this one the computer's pigs never walked, and it says nothing about that.
 const BEFORE_WALKING: u32 = 5;
 /// Up to this one everything was repaired that stops the shipped game, and the plays do not say so.
 const BEFORE_REPAIRS: u32 = 7;
+/// Up to this one, that of 0.1.0, a stick held in the computer's turn pushed its pig around.
+const STICK_SLIPS: u32 = 8;
 /// Steps from one note of the battle's state to the next: one second. Then the file is written out, too.
 const NOTE_EVERY: u32 = 25;
 
@@ -255,6 +257,7 @@ impl<W: Write> Recorder<W> {
 
 /// Reads a recording and gives the battle its answers again.
 pub struct Replay<'a> {
+    version: u32,
     left: &'a [u8],
     answers: Vec<u32>,
     pub steps: u32,
@@ -300,7 +303,7 @@ impl<'a> Replay<'a> {
     pub fn read(bytes: &'a [u8]) -> Result<(Beginning, Self), Stop> {
         let unreadable = |what: &str| Stop::Unreadable(what.into());
         let left = bytes.strip_prefix(MARK).ok_or_else(|| unreadable("this is not a recorded play"))?;
-        let mut replay = Replay { left, answers: Vec::new(), steps: 0 };
+        let mut replay = Replay { left, answers: Vec::new(), steps: 0, version: 0 };
         let mut next = || replay.number().ok_or_else(|| unreadable("it has no beginning"));
         let version = next()?;
         if !(BEFORE_WALKING..=VERSION).contains(&version) {
@@ -335,7 +338,7 @@ impl<'a> Replay<'a> {
             let (number, count) = (next()? as i32, next()?);
             names.push((number, (0..count).map(|_| next().map(|letter| letter as u8)).collect::<Result<_, _>>()?));
         }
-        Ok((Beginning { choice: Choice { mission, simple_weapons, enemy_is_perfect, squads, party, recipe, seed }, computers_walk, repairs, has_speech, volumes, names }, replay))
+        Ok((Beginning { choice: Choice { mission, simple_weapons, enemy_is_perfect, squads, party, recipe, seed }, computers_walk, repairs, has_speech, volumes, names }, Replay { version, ..replay }))
     }
 
     fn number(&mut self) -> Option<u32> {
@@ -376,6 +379,7 @@ impl<'a> Replay<'a> {
         let count = answering.next().min(answering.left.len() as u32 / 2);
         let sounds = (0..count).map(|_| (ThingId(answering.next()), answering.next().checked_sub(1).map(|sound| sound as i32))).collect();
         Heard { voice, speaker, sounds }.tell(world);
+        world.faults.stick_slips = self.version <= STICK_SLIPS;
         let outcome = step(world, &mut answering);
         self.steps += 1;
         let is_other = answering.is_short || answering.left.len() != 0;
@@ -447,7 +451,7 @@ mod tests {
     fn an_older_play_has_the_repairs() {
         let (mut file, _) = play(200);
         let (version, repairs) = (MARK.len(), MARK.len() + 2);
-        assert_eq!((file[version], file[repairs]), (8, 1), "only the camp is repaired in it");
+        assert_eq!((file[version], file[repairs]), (9, 1), "only the camp is repaired in it");
         file[version] = 7;
         file.remove(repairs);
         let (read, mut replay) = Replay::read(&file).unwrap();

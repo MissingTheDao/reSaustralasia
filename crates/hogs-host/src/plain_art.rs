@@ -125,6 +125,19 @@ pub fn width(words: &str, square: f32) -> f32 {
     (capitals(words).count() as f32 * ADVANCE - 1.0) * square
 }
 
+/// Words from outside, such as the name of a folder: a letter that is not known here becomes a line at the foot, and of too long ones the end is kept, by
+/// which folders differ.
+pub fn tidy(words: &str, square: f32, room: f32) -> String {
+    const LEFT_OUT: &str = "...";
+    let known: String = words.chars().map(|letter| if letter == ' ' || capitals(&letter.to_string()).all(|capital| glyph(capital) != [0; 7]) { letter } else { '_' }).collect();
+    let fits = |words: &String| width(words, square) <= room;
+    if fits(&known) {
+        return known;
+    }
+    let ends = known.char_indices().map(|(at, _)| format!("{LEFT_OUT}{}", &known[at..]));
+    ends.skip(1).find(fits).unwrap_or_default()
+}
+
 fn capitals(words: &str) -> impl Iterator<Item = char> + '_ {
     words.chars().map(|letter| letter.to_uppercase().next().unwrap_or(letter))
 }
@@ -178,6 +191,26 @@ fn glyph(letter: char) -> [u8; 7] {
         '!' => [4, 4, 4, 4, 4, 0, 4],
         '-' => [0, 0, 0, 14, 0, 0, 0],
         '_' => [0, 0, 0, 0, 0, 0, 31],
+        '/' => [1, 1, 2, 4, 8, 16, 16],
+        '(' => [2, 4, 8, 8, 8, 4, 2],
+        ')' => [8, 4, 2, 2, 2, 4, 8],
+        '\'' => [4, 4, 8, 0, 0, 0, 0],
+        '&' => [12, 18, 20, 8, 21, 18, 13],
+        '+' => [0, 4, 4, 31, 4, 4, 0],
+        'À' => [8, 4, 14, 17, 31, 17, 17],
+        'Á' => [2, 4, 14, 17, 31, 17, 17],
+        'Ç' => [14, 17, 16, 16, 17, 14, 4],
+        'È' => [8, 4, 31, 16, 30, 16, 31],
+        'É' => [2, 4, 31, 16, 30, 16, 31],
+        'Ê' => [4, 10, 31, 16, 30, 16, 31],
+        'Í' => [2, 4, 14, 4, 4, 4, 14],
+        'Ñ' => [13, 18, 17, 25, 21, 19, 17],
+        'Ó' => [2, 4, 14, 17, 17, 17, 14],
+        'Ô' => [4, 10, 14, 17, 17, 17, 14],
+        'Ù' => [8, 4, 17, 17, 17, 17, 14],
+        'Ú' => [2, 4, 17, 17, 17, 17, 14],
+        '¿' => [4, 0, 4, 12, 16, 17, 14],
+        '¡' => [4, 0, 4, 4, 4, 4, 4],
         _ => [0; 7],
     }
 }
@@ -185,6 +218,15 @@ fn glyph(letter: char) -> [u8; 7] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_of_folders_are_made_to_fit() {
+        assert_eq!(tidy("GOG/Hogs of War (de)", 3.7, 1000.0), "GOG/Hogs of War (de)");
+        assert_eq!(tidy("Spiele/Große Säue/猪", 3.7, 1000.0), "Spiele/Große Säue/_");
+        let short = tidy(&format!("{}/Hogs of War 2", "x".repeat(200)), 3.7, 500.0);
+        assert!(short.starts_with("...x") && short.ends_with("/Hogs of War 2") && width(&short, 3.7) <= 500.0, "{short}");
+        assert_eq!(tidy("abc", 3.7, 1.0), "");
+    }
 
     #[test]
     fn letters_lie_in_the_middle_and_in_any_window() {
@@ -200,6 +242,6 @@ mod tests {
                 assert_eq!(bright.first().unwrap() + bright.last().unwrap(), 1439 - 16, "the point of the ! stands in the middle of its place");
             }
         }
-        assert!(('A'..='Z').chain('0'..='9').chain("ÄÖÜ.,:?!-_".chars()).all(|letter| glyph(letter) != [0; 7]));
+        assert!(('A'..='Z').chain('0'..='9').chain("ÄÖÜ.,:?!-_/()'&+ÀÁÇÈÉÊÍÑÓÔÙÚ¿¡".chars()).all(|letter| glyph(letter) != [0; 7]));
     }
 }

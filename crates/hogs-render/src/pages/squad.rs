@@ -388,7 +388,7 @@ impl SquadPage {
     }
 
     fn line_of(&self, texts: &Texts, number: i32) -> [Piece; 1] {
-        [Piece::Letters(texts.of_menus(number).to_vec())]
+        [Piece::Letters(texts.of_page(number))]
     }
 
     fn draw_names(&self, brush: &mut Brush, war: &War, cursor: &Cursor, motion: &Motion, texts: &Texts) {
@@ -430,7 +430,7 @@ impl SquadPage {
         write(&self.line_of(texts, text::RANKS + soldier.rank), below + 4 + line);
         let mut y = below + 4 + 2 * line;
         if let Some(step) = steps(soldier.rank).first() {
-            let words = Piece::Letters(texts.of_menus(text::PROMOTION_COSTS).to_vec());
+            let words = Piece::Letters(texts.of_page(text::PROMOTION_COSTS));
             write(&[words, Piece::Picture(picture::POINTS), number(step.price.into())], y + 2);
             y += 2 + line + 2;
         }
@@ -448,7 +448,7 @@ impl SquadPage {
         const ROOM: i32 = 156 + WIDER;
         const HALF: u32 = 5;
         let Place::Pig(pig) = cursor.place else { return };
-        let words = |number: i32| texts.of_menus(number).to_vec();
+        let words = |number: i32| texts.of_page(number);
         let mut promote = vec![Piece::Letters(words(text::PROMOTE))];
         match war.members().get(pig).and_then(|soldier| steps(soldier.rank).first()) {
             Some(step) => promote.extend([Piece::Letters(b"  ".to_vec()), Piece::Picture(picture::POINTS), Piece::Lower, Piece::Letters(format!(" {}", step.price).into_bytes())]),

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use hogs_formats::Files;
 use hogs_host::choices;
 use hogs_host::own::Own;
-use hogs_render::hud::art::{set_hard_letters, set_redrawn_pictures, Art};
+use hogs_render::hud::art::{set_hard_letters, set_redrawn_pictures, Art, LONGEST_SHEET};
 use hogs_render::hud::text::Texts;
 use hogs_render::pages::help::Help;
 use hogs_render::pages::menu::board::{BoardPage, Naming};
@@ -99,8 +99,7 @@ fn sheets(files: &dyn Files) -> Vec<(String, [usize; 2])> {
 }
 
 fn check(all: &[(String, [usize; 2])]) {
-    const MOST: usize = 8192;
-    let too_large: Vec<_> = all.iter().filter(|(_, size)| size.iter().any(|&side| side > MOST)).collect();
+    let too_large: Vec<_> = all.iter().filter(|(_, size)| size.iter().any(|&side| side > LONGEST_SHEET as usize)).collect();
     assert!(too_large.is_empty(), "{too_large:?}");
     let mut highest: Vec<_> = all.iter().collect();
     highest.sort_by_key(|(_, size)| std::cmp::Reverse(size[1]));
