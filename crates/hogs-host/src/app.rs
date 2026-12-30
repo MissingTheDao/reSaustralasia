@@ -1,0 +1,795 @@
+//! The program while it has a window: pages, battles, and what lies between them.
+
+use std::cell::Cell;
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use hogs_formats::Files;
+use hogs_render::pages::entrance::{Pace, PageClock};
+use hogs_render::hud::art::{backdrop, set_hard_letters, set_redrawn_pictures};
+use hogs_render::hud::Hud;
+use hogs_render::hud::text::{letters, Letters, Texts};
+use hogs_render::pages::help::{Help, Signs, Topic};
+use hogs_render::pages::menu::sound::{Mode, Settings as SoundSettings};
+use hogs_render::pages::menu::{click, ACCEPT, BACK};
+use hogs_render::pages::{on_page, Canvas};
+use hogs_render::{Around, Image, Screen};
+use hogs_settings::{Setting, Settings};
+use hogs_sim::faults::{Fault, Repairs};
+use hogs_sim::campaign::{map_name, Choice, Party, CAMPAIGN};
+use hogs_sim::war::{Name, SIDE_NAMES};
+use hogs_sim::random::Random;
+use hogs_sim::setup::Squad;
+use hogs_sim::stage::State;
+use hogs_sim::thing::Kind;
+use hogs_sim::pig::Pig;
+use hogs_sim::turns::squad;
+use hogs_sim::world::World;
+use hogs_sound::{Manner, Output, Sound};
+
+use crate::career::{at_place, Left};
+use crate::choices::{name_of, Language};
+use crate::first_start::{ask_for_game, Before, End};
+use crate::menus::Goes;
+use crate::journal;
+use crate::mouse::{Mouse, PauseMouse};
+use crate::own::Own;
+use crate::pad::{self, button, Bindings, Devices};
+use crate::pads::{letter_of, Pads};
+use crate::pictures::Picture;
+use crate::picture_rate::{Limiter, PictureRate};
+use crate::recording::{Beginning, Recorder, Stop};
+use crate::script::Script;
+use crate::show::{Course, Looks, Player, Show};
+use crate::steps::Steps;
+use crate::window::{Events, Window};
+
+/// What is needed all the time. The order matters: what is dropped last has been opened first.
+pub struct App<'f> {
+    pub files: &'f dyn Files,
+    pub plays: PathBuf,
+    /// The folder in which squads are kept.
+    pub saves: PathBuf,
+    pub screen: Screen,
+    pub pads: Pads,
+    pub limiter: Limiter,
+    pub output: Output,
+    /// How the game looks and behaves, and the file it is kept in. After a change: [`App::take_over`].
+    pub settings: Settings,
+    pub settings_file: PathBuf,
+    /// The help of the menus, with its sheet on the graphics card, and what it is about on the page that is shown.
+    pub help: Option<(Help, Canvas)>,
+    pub topic: Rc<Cell<Option<Topic>>>,
+    /// Presses the pad in tests.
+    pub script: Option<Script>,
+    /// Where the mouse is, in pixels of the picture, and whether it was used last, and not keys or a pad.
+    pub mouse_at: [f32; 2],
+    pub has_mouse: bool,
+    /// Where the help or its sign was drawn, on the page.
+    pub help_place: Option<[f32; 4]>,
+    /// Of the menus, while no battle is going on.
+    pub sound: Option<Sound<'f>>,
+    /// Whether somebody has closed it.
+    pub is_closed: bool,
+    /// Since when no picture could be shown, once the journal has heard of it.
+    pub dark_since: Option<Instant>,
+    /// What the player has set in the menus.
+    pub own: Own,
+    pub texts: Texts,
+    pub page_clock: PageClock,
+    pub window: Window,
+}
+
+/// How a battle looks with these settings. The keys are the usual ones.
+pub fn looks(settings: &Settings) -> Looks {
+    Looks {
+        has_haze: settings.is_on(Setting::Haze),
+        is_near_ground_flat: settings.get(Setting::NearGround) == "flat",
+        has_lamps: settings.get(Setting::Light) == "playstation",
+        is_coarse: settings.get(Setting::Points) == "playstation",
+        is_tidy: settings.is_on(Setting::TidyPages),
+        bindings: Bindings::CONSOLE,
+        has_no: settings.get(Setting::RightButton) == "no",
+        names_buttons: settings.get(Setting::Prompts) == "pad",
+    }
+}
+
+/// What the program begins with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum First {
+    Menus,
+    /// A single battle, by its place in the campaign.
+    Battle(usize),
+    /// A single battle of several on this map, with who of them is a computer.
+    Several(i32, Vec<bool>),
+    /// A new campaign from this place on.
+    Campaign(usize),
+}
+
+/// What a player has touched since the last picture.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Touch {
+    /// The game's keys that went down, as they are at first: nobody can lock himself out of the menus.
+    pub pressed: u32,
+    /// A letter that was typed.
+    pub typed: Option<char>,
+    /// Key and buttons themselves.
+    pub key: Option<u16>,
+    pub buttons: u32,
+    /// The button for that says no.
+    pub refuses: bool,
+    /// There is a help that says what the buttons do.
+    pub has_help: bool,
+    /// In pixels of the picture.
+    pub mouse: Mouse,
+    /// What the pages name in place of keys, if a pad is there and its buttons are to be named.
+    pub signs: Option<Signs>,
+}
+
+/// What was held down at the last picture. At first that is everything: whatever is down then was meant for the page before.
+pub(crate) struct Held {
+    keys: u32,
+    devices: Option<Devices>,
+}
+
+impl Default for Held {
+    fn default() -> Held {
+        Held { keys: u32::MAX, devices: None }
+    }
+}
+
+pub const NATIONS: usize = 6;
+
+impl<'f> App<'f> {
+    pub fn looks(&self) -> Looks {
+        looks(&self.settings)
+    }
+
+    /// How fast the menus and the page of the squad move.
+    pub(crate) fn pace(&self) -> Pace {
+        match self.settings.get(Setting::MenuSpeed) {
+            "meant" => Pace::MEANT,
+            "playstation" => Pace::PLAYSTATION,
+            _ => Pace::EVEN,
+        }
+    }
+
+    pub(crate) fn computers_walk(&self) -> bool {
+        self.settings.is_on(Setting::ComputersWalk)
+    }
+
+    pub(crate) fn repairs(&self) -> Repairs {
+        Repairs { camp_ends: self.settings.is_on(Setting::CampEnds), nothing_stops: self.settings.is_on(Setting::NothingStops) }
+    }
+
+    /// How music is played, and whether it steps back when somebody speaks.
+    fn music(&self) -> (Manner, bool) {
+        let manner = if self.settings.get(Setting::Music) == "shipped" { Manner::Files } else { Manner::Meant };
+        (manner, self.settings.get(Setting::MusicUnderSpeech) == "softer")
+    }
+
+    /// Brings the screen and what is already there in line with the settings. Everything else asks them when it needs them.
+    pub fn take_over(&mut self) -> Result<(), String> {
+        let rate = PictureRate::of(&self.settings);
+        self.limiter = Limiter::new(rate);
+        self.screen.wait_for_screen(rate == PictureRate::Screen);
+        self.screen.keep_shape(!self.settings.is_on(Setting::Wide));
+        set_hard_letters(self.settings.get(Setting::Letters) == "hard");
+        set_redrawn_pictures(self.settings.get(Setting::Drawings) == "sharp");
+        self.screen.smooth_edges(self.settings.get(Setting::Edges) == "smooth");
+        let (manner, steps_back) = self.music();
+        if let Some(sound) = &mut self.sound {
+            sound.set_music(manner, steps_back);
+        }
+        let has_help = self.settings.is_on(Setting::Help);
+        if let Some((_, canvas)) = self.help.take_if(|(help, _)| !help.art.is_current()) {
+            canvas.close(self.screen.parts().1);
+        }
+        if has_help && self.help.is_none() {
+            let help = Help::load(self.files)?;
+            let (gpu, renderer) = self.screen.parts();
+            let canvas = Canvas::new(gpu, renderer, &help.art)?;
+            self.help = Some((help, canvas));
+        } else if !has_help {
+            if let Some((_, canvas)) = self.help.take() {
+                canvas.close(self.screen.parts().1);
+            }
+        }
+        Ok(())
+    }
+
+    /// From the menus to a campaign and back, until somebody has enough.
+    pub fn run(&mut self, first: First, nation: usize) -> Result<(), String> {
+        let mut random = Random(since_1970().as_nanos() as u32);
+        match first {
+            First::Menus => {}
+            First::Battle(mission) => {
+                let beginning = beginning(CAMPAIGN[mission], nation, random.draw() as u32, self.computers_walk(), self.repairs(), self.own.sound);
+                return self.battle(mission, &beginning).map(|_| ());
+            }
+            First::Several(map, ref by_computer) => {
+                let party = Party::new(by_computer.clone());
+                let nations = (0..by_computer.len()).map(|i| (nation + i) % NATIONS);
+                let hud = self.hud()?;
+                let name = |nation| Name::of_squad(nation).letters(|number| hud.texts().of_menus(number));
+                let names = (SIDE_NAMES..).zip(nations.clone().map(name)).collect();
+                let squads = nations.map(|nation| Squad::recruit(nation, &mut random)).collect();
+                let choice = Choice { mission: map, simple_weapons: false, recipe: None, enemy_is_perfect: false, squads, party: Some(party), seed: random.draw() as u32 };
+                let beginning = Beginning { choice, computers_walk: self.computers_walk(), repairs: self.repairs(), has_speech: self.own.sound.has_speech, volumes: self.own.sound.percent(), names };
+                return self.fight(&beginning).map(|_| ());
+            }
+            First::Campaign(place) => {
+                let war = at_place(nation, place, &mut random);
+                if self.campaign(war, false, &mut random)? == Left::WindowClosed {
+                    return Ok(());
+                }
+            }
+        }
+        let hud = self.hud()?;
+        if first == First::Menus && (self.opening()?.is_none() || !self.title()?) {
+            return Ok(());
+        }
+        while let Some(Goes::ToWar(war, is_out_of_file)) = self.menus(&hud, &mut random)? {
+            if self.campaign(*war, is_out_of_file, &mut random)? == Left::WindowClosed {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Other files of the game in place of these. What was read out of the old ones is read again.
+    pub fn ask_for_other_files(&mut self, folder: (&Path, bool)) -> Result<(), String> {
+        let language = Language::of(&self.texts);
+        self.sound = None;
+        let before = Before { window: &mut self.window, screen: &mut self.screen, pads: &mut self.pads, script: self.script.as_mut() };
+        match ask_for_game(before, folder, language, true)? {
+            End::Left => return Ok(()),
+            End::Closed => {
+                self.is_closed = true;
+                return Ok(());
+            }
+            End::Brought => {}
+        }
+        self.texts = Texts::load(self.files)?;
+        if let Some((_, canvas)) = self.help.take() {
+            canvas.close(self.screen.parts().1);
+        }
+        self.take_over()
+    }
+
+    /// The same for a page that only wants to know which of the game's keys went down.
+    pub(crate) fn on_page<T>(&mut self, mut each: impl FnMut(&mut Screen, &mut Sound, u32, u32) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
+        // Such a page is pressed anywhere.
+        self.on_touch(|screen, sound, touch, milliseconds| {
+            let pressed = touch.pressed | if touch.mouse.chose { ACCEPT } else { 0 };
+            each(screen, sound, pressed, milliseconds)
+        })
+    }
+
+    /// Shows a page until it is done. `each` is told what was touched and how many milliseconds the page has been there, and draws
+    /// it; what it gives back ends the page. Nothing: the window was closed.
+    pub(crate) fn on_touch<T>(&mut self, mut each: impl FnMut(&mut Screen, &mut Sound, &Touch, u32) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
+        const MENU_SOUNDS: &str = "fesounds/fesounds.srl";
+        // The music goes on from one page to the next.
+        let mut sound = match self.sound.take() {
+            Some(sound) => sound,
+            None => {
+                let mut sound = Sound::open_list(self.files, MENU_SOUNDS, self.output)?;
+                let (manner, steps_back) = self.music();
+                sound.set_music(manner, steps_back);
+                sound.set_volumes(self.own.sound.percent());
+                sound.set_mono(self.own.sound.mode == Mode::Mono);
+                sound
+            }
+        };
+        let (start, mut last) = (Instant::now(), Instant::now());
+        let mut held = Held::default();
+        self.topic.set(None);
+        loop {
+            let Some((mut touch, shot)) = self.look_around(&mut held) else { return Ok(None) };
+            if !sound.has_music() {
+                sound.play_theme();
+            }
+            sound.play_on();
+            journal::step("waits for the time of the next picture");
+            self.limiter.wait();
+            self.turn_help(&mut touch, &mut sound);
+            journal::step("draws the page");
+            if let Some(done) = each(&mut self.screen, &mut sound, &touch, start.elapsed().as_millis() as u32)? {
+                self.sound = Some(sound);
+                return Ok(Some(done));
+            }
+            self.draw_help(last.elapsed().as_secs_f32() * 1000.0);
+            last = Instant::now();
+            self.present(shot)?;
+        }
+    }
+
+    /// The help opens and closes by a key of its own. While it is open the one for going back only closes it.
+    fn turn_help(&mut self, touch: &mut Touch, sound: &mut Sound) {
+        const F1: u16 = 58;
+        let Some((help, _)) = self.help.as_mut() else { return };
+        touch.has_help = true;
+        if self.topic.get().is_none() {
+            help.is_open = false;
+            return;
+        }
+        let closes = help.is_open && touch.pressed & BACK != 0;
+        let at = on_page(self.screen.size(), touch.mouse.at);
+        let is_there = |[left, top, right, bottom]: [f32; 4]| at[0] >= left && at[0] < right && at[1] >= top && at[1] < bottom;
+        let is_pressed = touch.mouse.chose && (help.is_open || self.help_place.is_some_and(is_there));
+        if closes || is_pressed || touch.key == Some(F1) || touch.buttons & button::BACK != 0 {
+            help.is_open = !help.is_open;
+            *touch = Touch { has_help: true, mouse: Mouse { at: touch.mouse.at, ..Mouse::default() }, ..Touch::default() };
+            let (number, volume) = click::SOUND_BOX;
+            sound.click(number, volume);
+        }
+    }
+
+    fn draw_help(&mut self, milliseconds: f32) {
+        let has_no = self.looks().has_no;
+        let (Some((help, canvas)), Some(topic)) = (self.help.as_mut(), self.topic.get()) else { return };
+        let signs = self.pads.kind().map_or(Signs::KEYS, |(pad, has_middle)| Signs::of_pad(pad, has_middle, has_no));
+        let size = self.screen.size();
+        let quads = help.draw(topic, signs, &self.texts, milliseconds, size);
+        self.help_place = quads.iter().flat_map(|quad| quad.corners).map(|corner| corner.at).fold(None, |around: Option<[f32; 4]>, [x, y]| {
+            let [left, top, right, bottom] = around.unwrap_or([x, y, x, y]);
+            Some([left.min(x), top.min(y), right.max(x), bottom.max(y)])
+        });
+        let (gpu, renderer) = self.screen.parts();
+        canvas.draw_over(gpu, renderer, &quads, size);
+    }
+
+    /// The size of the picture goes with the window, and the journal hears of it.
+    fn follow_window(&mut self, events: &Events) {
+        if let Some(is_in_front) = events.focus {
+            journal::note(if is_in_front { "in front" } else { "another window is in front" });
+        }
+        if events.resized {
+            let (width, height) = self.window.size();
+            let shape = self.window.shape();
+            journal::note(&format!("window {width} x {height}{}", if shape.is_borderless { ", fills the screen" } else { "" }));
+            self.screen.resize((width, height));
+        }
+    }
+
+    fn obey_script(&mut self) -> Option<PathBuf> {
+        let script = self.script.as_mut()?;
+        let shot = script.act();
+        script.treat(&mut self.window, &mut self.screen);
+        shot
+    }
+
+    /// Whether the player has seen no picture for a while. A single one that is missing does not count.
+    fn is_dark(&self) -> bool {
+        const LONG: Duration = Duration::from_millis(300);
+        self.screen.dark().is_some_and(|dark| dark.since.elapsed() >= LONG)
+    }
+
+    fn note_darkness(&mut self) {
+        const LONG: Duration = Duration::from_secs(2);
+        if let Some(fault) = self.screen.take_fault() {
+            journal::note(&format!("THE CARD REFUSES: {fault}"));
+        }
+        match (self.screen.dark(), self.dark_since) {
+            (Some(dark), None) if dark.since.elapsed() >= LONG => {
+                journal::note(&format!("no picture can be shown for {} s ({:?}); it is tried again and again", LONG.as_secs(), dark.loss));
+                self.dark_since = Some(dark.since);
+            }
+            (None, Some(since)) => {
+                journal::note(&format!("pictures are shown again, after {:.1} s", since.elapsed().as_secs_f32()));
+                self.dark_since = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// What the mouse has done, in pixels of the picture.
+    fn mouse(&mut self, events: &Events) -> Mouse {
+        let of_script = self.script.as_mut().map(Script::take_mouse).filter(Mouse::is_used);
+        let mouse = of_script.unwrap_or(events.mouse);
+        if mouse.has_moved {
+            self.mouse_at = self.screen.in_picture(mouse.at);
+        }
+        self.has_mouse |= mouse.is_used();
+        Mouse { at: self.mouse_at, ..mouse }
+    }
+
+    /// What has happened outside since the last picture, and whether this one is to be kept in a file. Nothing: the window was closed.
+    pub(crate) fn look_around(&mut self, held: &mut Held) -> Option<(Touch, Option<PathBuf>)> {
+        journal::step("asks what has happened");
+        let events = self.window.events();
+        if events.close {
+            journal::note("the window is closed");
+            self.is_closed = true;
+            return None;
+        }
+        self.follow_window(&events);
+        let shot = self.obey_script();
+        let mouse = self.mouse(&events);
+        self.pads.poll();
+        let devices = self.pads.take(self.window.is_active());
+        let has_no = self.looks().has_no;
+        let bindings = if has_no { Bindings::CONSOLE.with_no() } else { Bindings::CONSOLE };
+        let now = pad::read(&devices, &bindings, false).0;
+        let mut touch = touched(&devices, held.devices.as_ref(), now & !held.keys);
+        touch.refuses = has_no && (touch.buttons & button::EAST != 0 || mouse.refused);
+        touch.pressed |= mouse.keys();
+        touch.mouse = mouse;
+        touch.signs = self.pads.kind().filter(|_| self.looks().names_buttons).map(|(pad, has_middle)| Signs::of_pad(pad, has_middle, has_no));
+        if touch.key.is_some() || touch.buttons != 0 {
+            self.has_mouse = false;
+        }
+        self.window.show_pointer(self.has_mouse);
+        *held = Held { keys: now, devices: Some(devices) };
+        Some((touch, shot))
+    }
+
+    /// The orders for a mission, then the battle, which is written down. Nothing: the window was closed.
+    pub(crate) fn battle(&mut self, place: usize, beginning: &Beginning) -> Result<Option<(State, World)>, String> {
+        let enemy = beginning.choice.squads[1].nation;
+        let hud = self.hud()?;
+        self.hang(&Picture::briefing(self.files, place, enemy)?, Around::Backdrop, false)?;
+        journal::page("orders");
+        let done = self.on_page(|screen, _, pressed, _| {
+            if pressed != 0 {
+                return Ok(Some(()));
+            }
+            screen.draw_still();
+            let size = screen.size();
+            screen.begin_overlay();
+            let (gpu, renderer) = screen.parts();
+            hud.draw_press_key(gpu, renderer, size);
+            Ok(None)
+        })?;
+        hud.close(self.screen.parts().1);
+        if done.is_none() {
+            self.sound = None;
+            return Ok(None);
+        }
+        self.fight(beginning)
+    }
+
+    /// A battle, which is written down. Nothing: the window was closed.
+    pub(crate) fn fight(&mut self, beginning: &Beginning) -> Result<Option<(State, World)>, String> {
+        self.sound = None;
+        let recorder = record(&self.plays, beginning, since_1970().as_secs());
+        let end = self.watch(beginning, Player::Person(recorder))?;
+        // Whoever has changed the volumes in the pause wants them so from now on.
+        if let Some((_, world)) = &end {
+            let volumes = world.stage.volumes.map(|percent| (percent.clamp(0, 100) / 10) as u8);
+            let sound = SoundSettings { volumes, has_speech: world.battle.has_speech, ..self.own.sound };
+            if sound != self.own.sound {
+                self.own.sound = sound;
+                self.keep_own();
+            }
+        }
+        Ok(end)
+    }
+
+    /// Says over the still picture where the shipped game crashes and which setting prevents it, and waits for a key, a button or the mouse. Nothing: the
+    /// window was closed.
+    pub(crate) fn tell_crash(&mut self, words: [&str; 2], setting: Setting) -> Result<Option<()>, String> {
+        /// A key pressed in the heat of the battle does not count.
+        const UNSEEN: u32 = 700;
+        let hud = self.hud()?;
+        let lines = crash_notice(Language::of(hud.texts()), words, setting);
+        journal::page("where the original crashes");
+        let done = self.on_page(|screen, _, pressed, milliseconds| {
+            if pressed != 0 && milliseconds > UNSEEN {
+                return Ok(Some(()));
+            }
+            screen.draw_still();
+            let size = screen.size();
+            screen.begin_overlay();
+            let (gpu, renderer) = screen.parts();
+            hud.draw_notice(gpu, renderer, &lines, size);
+            Ok(None)
+        })?;
+        hud.close(self.screen.parts().1);
+        Ok(done)
+    }
+
+    /// What was drawn last is the still picture from now on.
+    pub(crate) fn keep_picture(&mut self) -> Result<(), String> {
+        let image = self.screen.show(true)?.ok_or("the picture did not come back")?;
+        let pixels: Vec<[u8; 3]> = image.rgba.chunks(4).map(|p| [p[0], p[1], p[2]]).collect();
+        self.screen.set_still((image.width, image.height), &pixels)
+    }
+
+    pub(crate) fn hud(&mut self) -> Result<Hud, String> {
+        let (gpu, renderer) = self.screen.parts();
+        let mut hud = Hud::load(gpu, renderer, self.files)?;
+        hud.set_soft_letters(!self.looks().is_tidy);
+        Ok(hud)
+    }
+
+    /// `has_grain`: see [`Picture::redrawn`].
+    pub(crate) fn hang(&mut self, picture: &Picture, around: Around, has_grain: bool) -> Result<(), String> {
+        let is_sharp = self.has_sharp_drawings();
+        let redrawn = is_sharp.then(|| picture.redrawn(has_grain));
+        self.hang_as_it_is(redrawn.as_ref().unwrap_or(picture), around, is_sharp)
+    }
+
+    pub(crate) fn has_sharp_drawings(&self) -> bool {
+        self.settings.get(Setting::Drawings) == "sharp"
+    }
+
+    /// Only a wide picture has something beside the page.
+    pub(crate) fn hang_as_it_is(&mut self, picture: &Picture, around: Around, is_smooth: bool) -> Result<(), String> {
+        let around = if self.settings.is_on(Setting::Wide) { around } else { Around::Black };
+        if around == Around::Backdrop && !self.screen.has_backdrop() {
+            let ([width, height], pixels) = backdrop(self.files)?;
+            self.screen.set_backdrop((width as u32, height as u32), &pixels)?;
+        }
+        self.screen.set_page((picture.size.0 as u32, picture.size.1 as u32), &picture.pixels, is_smooth, around)
+    }
+
+    /// Shows what was drawn, and keeps it if there is a file for it.
+    pub(crate) fn present(&mut self, shot: Option<PathBuf>) -> Result<(), String> {
+        journal::step("shows the picture");
+        let image = self.screen.show(shot.is_some())?;
+        journal::picture();
+        self.note_darkness();
+        match shot.zip(image) {
+            Some((file, image)) => write_ppm(&file, &image),
+            None => Ok(()),
+        }
+    }
+
+    /// Shows a battle to its end. Gives back how it ended and stands then, nothing if the window was closed.
+    pub fn watch(&mut self, beginning: &Beginning, player: Player<'f>) -> Result<Option<(State, World)>, String> {
+        let looks = Looks { bindings: self.own.bindings(), ..self.looks() };
+        // The third of the menu's sound modes is something of its own. A battle opens the device for it; the menus have nothing that comes
+        // from a place.
+        let output = match self.output {
+            Output::Device if self.settings.get(Setting::Surround) == "real" && self.own.sound.mode == Mode::Surround => Output::Around,
+            output => output,
+        };
+        let mut show = Show::begin(&mut self.screen, self.files, beginning, player, output, looks)?;
+        let (manner, steps_back) = self.music();
+        show.sound.set_music(manner, steps_back);
+        show.sound.set_mono(self.own.sound.mode == Mode::Mono);
+        self.screen.make_coarse(looks.is_coarse);
+        let mut steps = Steps::default();
+        let mut last = Instant::now();
+        let waits_in_background = self.settings.get(Setting::InBackground) == "stands_still";
+        let answers_at_once = self.settings.get(Setting::PauseMenu) == "at_once";
+        let (mut end, mut stands_still) = (None, false);
+        let mut pause_mouse = PauseMouse::default();
+        journal::page(&format!("battle on {}", map_name(beginning.choice.mission).unwrap_or("a map made by lot")));
+        while end.is_none() {
+            journal::step("asks what has happened");
+            let events = self.window.events();
+            if events.close {
+                journal::note("the window is closed");
+                break;
+            }
+            self.follow_window(&events);
+            let shot = self.obey_script();
+            self.pads.poll();
+            // The mouse counts only in the menu of the pause.
+            let mouse = self.mouse(&events);
+            let paused = show.pause();
+            self.window.show_pointer(paused.is_some() && self.has_mouse);
+            let key = match &paused {
+                Some(now) => {
+                    pause_mouse.touch(&mouse, on_page(self.screen.size(), mouse.at), now);
+                    pause_mouse.key(now)
+                }
+                None => {
+                    pause_mouse.forget();
+                    0
+                }
+            };
+            if key != 0 {
+                self.pads.press(looks.bindings.key_for(key));
+            }
+            journal::step("a step of the battle");
+            let now = Instant::now();
+            let passed = now - std::mem::replace(&mut last, now);
+            // Nobody has to fight blind, except those who want the battle to go on behind other windows.
+            let is_behind = if self.window.is_active() { self.is_dark() } else { waits_in_background };
+            if is_behind != stands_still {
+                stands_still = is_behind;
+                journal::note(if is_behind { "the battle stands still" } else { "the battle goes on" });
+                show.sound.stand_still(is_behind);
+                self.pads.forget();
+            }
+            for _ in 0..if stands_still { 0 } else { steps.after(passed) } {
+                let devices = self.pads.take(self.window.is_active());
+                show.show_pad(self.pads.kind().map(|(pad, _)| pad));
+                let (course, motors) = show.step(&devices)?;
+                self.pads.shake(motors);
+                match course {
+                    Course::GoesOn => continue,
+                    Course::Over(state) => end = Some(state),
+                    Course::RanOut(stop) => {
+                        if stop != Stop::End {
+                            journal::note(&format!("the recording can not be played on: {stop:?}"));
+                        }
+                        end = Some(State::Left);
+                    }
+                }
+                break;
+            }
+            if end.is_none() && answers_at_once && show.has_answer(&self.pads.look(self.window.is_active())) {
+                let devices = self.pads.take(self.window.is_active());
+                if let Course::Over(state) = show.answer(&devices)? {
+                    end = Some(state);
+                }
+            }
+            let fallen = self.script.as_mut().map_or(0, Script::take_fallen);
+            lose(&mut show.world, fallen);
+            if let Some(won) = self.script.as_mut().and_then(Script::take_end) {
+                show.world.stage.winners[0] = won;
+                end = Some(if won { State::Decided } else { State::Left });
+            }
+            show.sound.play_on();
+            journal::step("waits for the time of the next picture");
+            self.limiter.wait();
+            journal::step("draws the battle");
+            show.draw(&mut self.screen, steps.part())?;
+            self.present(shot)?;
+        }
+        for trouble in show.sound.take_troubles() {
+            journal::note(&trouble.to_string());
+        }
+        // The next page may begin over the last picture of the battle.
+        if end.is_some() {
+            show.draw(&mut self.screen, 1.0)?;
+            self.keep_picture()?;
+        }
+        // Only battles are.
+        self.screen.make_coarse(false);
+        let is_person = show.is_played();
+        let world = show.end(&mut self.screen)?;
+        if let Some(fault) = world.faults.stopped_by.filter(|_| end.is_some()) {
+            journal::note(&format!("here the shipped game crashes: {fault:?}"));
+            if is_person && self.tell_crash(crash_words(fault), Setting::NothingStops)?.is_none() {
+                return Ok(None);
+            }
+        }
+        journal::page(&format!("end of the battle: {end:?}"));
+        Ok(end.map(|state| (state, world)))
+    }
+}
+
+/// What is written where the shipped game crashes.
+pub fn crash_notice(language: Language, words: [&str; 2], setting: Setting) -> [Letters; 4] {
+    let (words, name) = (words[language as usize], name_of(setting, language));
+    match language {
+        Language::German => ["Das Original stürzt hier ab", words, "", &format!("In den Einstellungen verhindert das: {name}")].map(letters),
+        Language::English => ["The original crashes here", words, "", &format!("A setting prevents this: {name}")].map(letters),
+    }
+}
+
+/// What the shipped game takes hold of where it crashes, in German and in English.
+pub fn crash_words(fault: Fault) -> [&'static str; 2] {
+    match fault {
+        Fault::NothingToEnter => ["Ein Schwein steigt ein, wo nichts ist.", "A pig climbs into nothing."],
+        Fault::NoGunToFire => ["Ein Geschütz feuert, das es nicht gibt.", "A gun is fired that is not there."],
+        Fault::NoGunToSee => ["Der Blick geht durch ein Visier, das es nicht gibt.", "The view goes through a sight that is not there."],
+        Fault::EffectLost => ["Bei zu vielen Explosionen ging eine verloren.", "One of too many explosions got lost."],
+    }
+}
+
+/// For tests: so many of the first player's pigs are lost, one after the other.
+fn lose(world: &mut World, count: usize) {
+    const PERSON: usize = 0;
+    for (order, id) in squad(world, PERSON).into_iter().take(count).enumerate() {
+        if let Kind::Pig(pig) = &mut world.thing_mut(id).kind {
+            (pig.state, pig.left_as) = (Pig::GONE, order as u8);
+        }
+    }
+}
+
+pub fn since_1970() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
+/// What is down now and was not before. At first nothing counts: it was meant for the page before.
+fn touched(now: &Devices, before: Option<&Devices>, pressed: u32) -> Touch {
+    let Some(before) = before else { return Touch::default() };
+    let key = now.keyboard.without(before.keyboard).first();
+    let buttons = |devices: &Devices| devices.pad.map_or(0, |pad| pad.buttons);
+    Touch { pressed, typed: key.and_then(letter_of), key, buttons: buttons(now) & !buttons(before), refuses: false, has_help: false, mouse: Mouse::default(), signs: None }
+}
+
+/// A new squad of a nation against one of another.
+pub fn beginning(mission: i32, nation: usize, seed: u32, computers_walk: bool, repairs: Repairs, sound: SoundSettings) -> Beginning {
+    let mut lot = Random(seed);
+    let enemy = (nation + 1 + lot.below(NATIONS as i32 - 1) as usize) % NATIONS;
+    let squads = [nation, enemy].map(|nation| Squad::recruit(nation, &mut lot)).to_vec();
+    Beginning { choice: Choice { mission, simple_weapons: false, recipe: None, enemy_is_perfect: false, squads, party: None, seed: lot.draw() as u32 ^ seed }, computers_walk, repairs, has_speech: sound.has_speech, volumes: sound.percent(), names: Vec::new() }
+}
+
+/// Where a play is written down. If that does not work, as on a full disk, the battle goes on all the same, and only cannot be watched later.
+struct Paper(Option<BufWriter<File>>);
+
+impl Paper {
+    fn open(file: &Path) -> std::io::Result<File> {
+        file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+        File::create_new(file)
+    }
+
+    fn try_to(&mut self, what: impl FnOnce(&mut BufWriter<File>) -> std::io::Result<()>) {
+        if let Some(Err(e)) = self.0.as_mut().map(what) {
+            journal::note(&format!("this battle is not written down any further: {e}"));
+            // What still waits in there is lost, too.
+            if let Some(out) = self.0.take() {
+                drop(out.into_parts());
+            }
+        }
+    }
+}
+
+impl Write for Paper {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.try_to(|out| out.write_all(bytes));
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.try_to(BufWriter::flush);
+        Ok(())
+    }
+}
+
+/// Opens the file into which a play is written, with the time and the map in its name.
+fn record(folder: &Path, beginning: &Beginning, seconds: u64) -> Recorder<Box<dyn Write>> {
+    let map = map_name(beginning.choice.mission).unwrap_or("map");
+    let file = folder.join(format!("{seconds}-{map}.hogsplay"));
+    let paper = match Paper::open(&file) {
+        Ok(out) => {
+            journal::note(&format!("this battle is written down in {}", file.display()));
+            Paper(Some(BufWriter::new(out)))
+        }
+        Err(e) => {
+            journal::note(&format!("this battle is not written down: {}: {e}", file.display()));
+            Paper(None)
+        }
+    };
+    Recorder::begin(Box::new(paper) as Box<dyn Write>, beginning).expect("this paper has no errors")
+}
+
+pub fn write_ppm(file: &Path, image: &Image) -> Result<(), String> {
+    let mut out = format!("P6 {} {} 255\n", image.width, image.height).into_bytes();
+    out.extend(image.rgba.chunks(4).flat_map(|p| [p[0], p[1], p[2]]));
+    std::fs::write(file, out).map_err(|e| format!("{}: {e}", file.display()))
+}
+
+/// Where the program keeps what is the player's, if nobody says otherwise. It is never a folder that depends on where the program was started.
+pub fn own_folder() -> Result<PathBuf, String> {
+    let from = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|folder| folder.is_absolute());
+    let data = from("XDG_DATA_HOME").or_else(|| from("APPDATA")).or_else(|| from("HOME").map(|home| home.join(".local/share")));
+    const NOWHERE: &str = "There is no folder for your saved games and settings: this account has none (XDG_DATA_HOME, APPDATA and HOME are empty). \
+        Set one of them, or name the folders with --saves and --plays and the one with the game's files.";
+    data.map(|data| data.join("resaustralasia")).ok_or_else(|| NOWHERE.to_string())
+}
+
+/// Nobody touches anything.
+pub fn nobody() -> Devices {
+    Devices::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A battle must not end because it cannot be written down.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn a_full_disk_does_not_end_a_battle() {
+        let mut paper = Paper(Some(BufWriter::new(File::create("/dev/full").unwrap())));
+        paper.write_all(b"one step").unwrap();
+        paper.flush().unwrap();
+        assert!(paper.0.is_none());
+        paper.write_all(&[0; 100_000]).unwrap();
+        let beginning = beginning(1, 0, 7, true, Repairs::default(), SoundSettings::default());
+        // Nobody can make a folder there.
+        record(Path::new("/proc/nowhere"), &beginning, 0).end().unwrap();
+    }
+}

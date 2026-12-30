@@ -1,0 +1,6 @@
+[package]
+name = "bink1"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Reads films of the first Bink format (revision f): pictures and sound"

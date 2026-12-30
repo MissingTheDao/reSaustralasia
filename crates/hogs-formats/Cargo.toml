@@ -1,0 +1,6 @@
+[package]
+name = "hogs-formats"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Readers for the files of the game"

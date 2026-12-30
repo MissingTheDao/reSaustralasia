@@ -1,0 +1,72 @@
+//! Keys of the keyboard that are painted into the pages after a battle: a bright frame with the name in it, on a plate at the lower edge. For
+//! whoever has a pad in the hands they are painted over.
+
+use super::art::Image;
+
+/// Where a key is: left, top, right and bottom, with its frame.
+pub type Cap = [usize; 4];
+
+/// The keys in a picture, from left to right. Only the frame of a key is bright for so long in one row.
+pub fn caps(image: &Image) -> Vec<Cap> {
+    const LONG: usize = 35;
+    const BRIGHT: u8 = 140;
+    /// The rounded corners of the frame begin a little further out than its lines.
+    const CORNER: usize = 3;
+    /// Keys are on the lowest boards only.
+    const LOWEST: usize = 60;
+    let [width, height] = image.size;
+    let mut caps: Vec<Cap> = Vec::new();
+    for y in height.saturating_sub(LOWEST)..height {
+        let row = &image.pixels[y * width..][..width];
+        let mut x = 0;
+        while x < width {
+            let long = row[x..].iter().take_while(|pixel| pixel[..3].iter().all(|&part| part > BRIGHT)).count();
+            if long >= LONG {
+                let [left, right] = [x.saturating_sub(CORNER), (x + long + CORNER).min(width)];
+                match caps.iter_mut().find(|cap| cap[0] < right && left < cap[2]) {
+                    Some(cap) => *cap = [cap[0].min(left), cap[1], cap[2].max(right), (y + 2).min(height)],
+                    None => caps.push([left, y - 1, right, y + 2]),
+                }
+            }
+            x += long.max(1);
+        }
+    }
+    caps.sort();
+    caps
+}
+
+/// The picture with the plate where the keys were. Along a row a plate has one colour.
+pub fn without(image: &Image, caps: &[Cap]) -> Image {
+    /// So far beside a key there is only the plate: the word for what it does stands further away.
+    const BESIDE: usize = 3;
+    let width = image.size[0];
+    let mut out = image.clone();
+    for &[left, top, right, bottom] in caps {
+        for y in top..bottom {
+            let plate = image.pixels[y * width + (right + BESIDE).min(width - 1)];
+            out.pixels[y * width + left..y * width + right].fill(plate);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_is_found_and_goes() {
+        const PLATE: [u8; 4] = [40, 60, 90, 255];
+        let mut image = Image { size: [120, 60], pixels: vec![PLATE; 120 * 60] };
+        let is_frame = |x: usize, y: usize| (10..=60).contains(&x) && (20..=40).contains(&y) && (x == 10 || x == 60 || y == 20 || y == 40);
+        // The word beside it is bright, too, but not for long.
+        let is_word = |x: usize, y: usize| y == 30 && (75..100).contains(&x);
+        for i in (0..120 * 60).filter(|i| is_frame(i % 120, i / 120) || is_word(i % 120, i / 120)) {
+            image.pixels[i] = [220, 220, 220, 255];
+        }
+        let found = caps(&image);
+        assert_eq!(found, [[7, 19, 64, 42]]);
+        let made = without(&image, &found);
+        assert_eq!(made.pixels.iter().filter(|&&pixel| pixel != PLATE).count(), 25, "only the word is left");
+    }
+}

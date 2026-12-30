@@ -1,0 +1,8 @@
+[package]
+name = "hogs-sim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+hogs-formats = { path = "../hogs-formats" }

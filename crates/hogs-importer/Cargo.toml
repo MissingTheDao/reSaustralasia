@@ -1,0 +1,10 @@
+[package]
+name = "hogs-importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Checks an installed game and copies what the port needs from it"
+
+[[bin]]
+name = "hogs-import"
+path = "src/main.rs"

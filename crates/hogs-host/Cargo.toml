@@ -1,0 +1,24 @@
+[package]
+name = "hogs-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The program around the game: time, recordings, settings, later window, sound and input"
+
+[[bin]]
+name = "resaustralasia"
+path = "src/main.rs"
+
+[dependencies]
+bink1 = { path = "../bink1" }
+hogs-formats = { path = "../hogs-formats" }
+hogs-importer = { path = "../hogs-importer" }
+hogs-settings = { path = "../hogs-settings" }
+hogs-sim = { path = "../hogs-sim" }
+hogs-sound = { path = "../hogs-sound", features = ["vorbis"] }
+hogs-render = { path = "../hogs-render" }
+sdl3-sys = "=0.7.3"
+
+[features]
+# Builds SDL and puts it into the program, so that no SDL3.dll has to lie beside it.
+static = ["sdl3-sys/build-from-source-static"]

@@ -1,0 +1,11 @@
+[package]
+name = "hogs-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Draws what the game wants to show"
+
+[dependencies]
+hogs-formats = { path = "../hogs-formats" }
+hogs-sim = { path = "../hogs-sim" }
+retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }

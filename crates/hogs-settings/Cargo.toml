@@ -1,0 +1,6 @@
+[package]
+name = "hogs-settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The table of all settings with the presets Original, Modern and Custom"

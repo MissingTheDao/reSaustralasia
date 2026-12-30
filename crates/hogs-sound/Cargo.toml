@@ -1,0 +1,16 @@
+[package]
+name = "hogs-sound"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What is heard: sounds of the battle, speech and music"
+
+[dependencies]
+hogs-formats = { path = "../hogs-formats" }
+hogs-sim = { path = "../hogs-sim" }
+retro-audio = { git = "https://github.com/MissingTheDao/retro-audio", rev = "9fe767121671ed297673682481da36cf9fb4bab3", default-features = false, features = ["sdl3"] }
+lewton = { version = "=0.10.2", optional = true }
+
+[features]
+# Music: the tracks are Ogg Vorbis files. Without it everything but the music is heard.
+vorbis = ["dep:lewton"]
