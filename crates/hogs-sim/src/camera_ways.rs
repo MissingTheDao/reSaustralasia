@@ -9,6 +9,7 @@ use crate::math::{whole, FULL_TURN};
 use crate::pig::Pig;
 use crate::thing::Kind;
 use crate::walking::aims_at;
+use crate::waves::Waves;
 use crate::world::{ThingId, World};
 
 /// Parts of a way that one step takes, as the original writes them.
@@ -518,7 +519,7 @@ fn turret_heading(world: &World) -> Option<i32> {
     let turret = vehicle.turret?;
     let rows = world.thing(turret).body.rotation.0;
     let [x, z] = [rows[0][0], rows[2][0]].map(|along| f64::from(whole(along * LONG) as i32));
-    Some((LEVEL - (whole((x.atan2(z) * STEPS) as f32) as i32 & 0xfff)) & 0xfff)
+    Some((LEVEL - (whole((x.angle_over(z) * STEPS) as f32) as i32 & 0xfff)) & 0xfff)
 }
 
 /// Goes round its target for ever. Before that it goes round once in thought, to find how flat it may look from everywhere.

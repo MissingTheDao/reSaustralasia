@@ -92,8 +92,8 @@ fn sound_engine(world: &mut World, id: ThingId, only_while_it_comes: bool) {
     }
     flight.volume += 4;
     let volume = flight.volume;
-    // The big one sounds the higher the faster it flies.
-    let pitch = if vehicle.sort == BIG { (vehicle.speed / 2 + 80).min(160) as u8 } else { 100 };
+    // The big one sounds the higher the faster it flies, and so does every one that brings nothing.
+    let pitch = if vehicle.sort == BIG || !only_while_it_comes { (vehicle.speed / 2 + 80).min(160) as u8 } else { 100 };
     if volume == UNHEARD {
         world.wish(Wish::SoundOf { number: ENGINE, volume: 0, pitch, thing: id });
     }

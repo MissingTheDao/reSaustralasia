@@ -5,7 +5,7 @@ mod by_keys;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use by_keys::{best_turn, strength, PERSON};
+use by_keys::{ranks, strength, Player, PERSON};
 use hogs_formats::Files;
 use hogs_host::play::{play_back, step, Play};
 use hogs_host::recording::{Beginning, Heard, Stop};
@@ -37,20 +37,22 @@ fn missions_are_won_by_keys() {
     for place in places {
         for seed in number("FROM", 0)..number("FROM", 0) + number("SEEDS", 1) {
             let (began, mission) = (Instant::now(), CAMPAIGN[place]);
-            let squads = [0, 1].map(|nation| Squad::recruit(nation, &mut Random(seed + 9))).to_vec();
+            let mut squads = [0, 1].map(|nation| Squad::recruit(nation, &mut Random(seed + 9))).to_vec();
+            if number("RANKS", 1) != 0 { squads[PERSON].members.iter_mut().zip(ranks(place)).for_each(|(member, rank)| member.rank = rank) }
             let choice = Choice { mission, simple_weapons: false, recipe: None, enemy_is_perfect: false, squads, party: None, seed };
             let beginning = Beginning { choice, computers_walk: false, repairs: Default::default(), has_speech: false, volumes: [0, 0], names: Vec::new() };
             let mut recording = Vec::new();
             let mut play = Play::begin(&files, &beginning, &mut recording).unwrap();
             let (mut steps, mut turns, mut end) = (0, 0, None);
+            let mut player = Player::default();
             while end.is_none() && turns < number("TURNS", 60) {
-                let best = best_turn(&|world, mut held| step(world, &mut held), &play.world, number("WIDTH", 4) as usize);
+                let best = player.best_turn(&|world, mut held, _| step(world, &mut held), &play.world, 0, number("WIDTH", 4) as usize);
                 for mut held in best.keys {
                     steps += 1;
                     let outcome = play.step(&Heard::default(), &mut held).unwrap();
                     end = if let Outcome::Ends(state) = outcome { Some(state) } else { None };
                 }
-                assert_eq!(end, best.end, "the battle went as it was tried out");
+                assert_eq!((end, play.world.random.0), (best.end, best.random), "the battle went as it was tried out");
                 turns += 1;
                 if number("TELL", 0) != 0 {
                     println!("  turn {}: {:?} score {:.0}, health and pigs {:?} against {:?}, {steps} steps, {:.0} s", play.world.battle.turn, best.way, best.score, strength(&play.world, 0), strength(&play.world, 1), began.elapsed().as_secs_f64());

@@ -23,7 +23,7 @@ fn pictures_come_evenly() {
         let mut screen = Screen::hidden((1920, 1080)).unwrap();
         screen.smooth_edges(true);
         let looks = Looks { has_haze: false, is_near_ground_flat: false, is_tidy: true, bindings: Bindings::CONSOLE, has_no: true, names_buttons: false, has_lamps: false, is_coarse: false };
-        let mut show = Show::begin(&mut screen, &files, &beginning, Player::Recording(replay), Output::None, looks).unwrap();
+        let mut show = Show::begin(&mut screen, &files, &beginning, Player::Recording(replay), None, Output::None, looks).unwrap();
         let (mut limiter, mut steps) = (Limiter::new(PictureRate::PerSecond(rate)), Steps::default());
         let (mut last, mut before) = (Instant::now(), None);
         let (mut apart, mut work) = (Vec::new(), Vec::new());

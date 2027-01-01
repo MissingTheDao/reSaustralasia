@@ -11,6 +11,7 @@ use crate::stage::State;
 use crate::thing::Kind;
 use crate::vehicle::{vehicle_mut, Gun};
 use crate::walking::step_on_mine;
+use crate::waves::Waves;
 use crate::world::{ThingId, Wish, World};
 
 const DRIVES: u16 = Gun::AHEAD | Gun::BACK | Gun::LEFT | Gun::RIGHT;
@@ -309,7 +310,7 @@ fn carry_crew(world: &mut World, id: ThingId) {
     let place = Vector::of(thing.place());
     let ahead = thing.body.rotation.turned_back() * Vector::new(4096.0, 0.0, 0.0);
     // The original rounds the product to a short number before it cuts it.
-    let heading = (f64::from(ahead.z).atan2(f64::from(ahead.x)) * STEPS) as f32 as i32 & 0xfff;
+    let heading = (f64::from(ahead.z).angle_over(f64::from(ahead.x)) * STEPS) as f32 as i32 & 0xfff;
     for pig in vehicle_mut(world, id).crew.clone() {
         if pig_mut(world, pig).state == Pig::ABOARD[0] {
             let thing = world.thing_mut(pig);

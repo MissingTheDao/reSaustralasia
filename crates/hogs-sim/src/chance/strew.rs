@@ -5,6 +5,7 @@ use hogs_formats::random_map::RandomMap;
 
 use crate::math::whole;
 use crate::random::Random;
+use crate::waves::Waves;
 
 use super::cover::Cover;
 use super::land::{Land, TILES};
@@ -25,13 +26,13 @@ fn away(wave: f64, radius: i32) -> i32 {
 /// Angles in 4096ths of a turn. The original has different factors for both.
 fn sine(angle: i32) -> f64 {
     const STEP: f64 = 0.000_766_990_405_273_437_5;
-    f64::from((f64::from(angle * 2) * STEP) as f32).sin()
+    f64::from((f64::from(angle * 2) * STEP) as f32).sine()
 }
 
 fn cosine(angle: i32) -> f64 {
     const PART: f64 = 1.0 / 4096.0;
     const TURN: f64 = 6.283_185_4;
-    f64::from((f64::from(angle) * PART * TURN) as f32).cos()
+    f64::from((f64::from(angle) * PART * TURN) as f32).cosine()
 }
 
 impl Mines {

@@ -67,7 +67,7 @@ fn sheets(files: &dyn Files) -> Vec<(String, [usize; 2])> {
         ("credits", CreditsPage::load(files).unwrap().sheet.art.size),
         ("files", FilesPage::load(files, true, [const { None }; PLACES]).unwrap().sheet.art.size),
         ("levels", LevelsPage::load(files, 4, Default::default(), Default::default()).unwrap().sheet.art.size),
-        ("players", PlayersPage::load(files, AT_FIRST).unwrap().sheet.art.size),
+        ("players", PlayersPage::load(files, AT_FIRST, None).unwrap().sheet.art.size),
         ("question", QuestionPage::load(files, About::Leaving).unwrap().sheet.art.size),
         ("settings", SettingsPage::load(files, choices::title(language), choices::topics(&settings, language)).unwrap().sheet.art.size),
         ("team", TeamPage::load(files).unwrap().sheet.art.size),

@@ -27,9 +27,7 @@ pub fn reach_out(world: &mut World, id: ThingId) {
     let before = Some(Before { place: centre, rotation: Matrix::ONE });
     let found = Search { world, me: id, is_burst: true, before, lifts: false }.all(&mut ball);
     world.thing_mut(id).body.place = ball.place;
-    if let Some(surface) = found.surface {
-        world.underfoot = surface;
-    }
+    world.remember(&found);
     for (i, meeting) in found.meetings.iter().enumerate() {
         if !is_cloud && is_sheltered(world, centre, &found.meetings, i) {
             continue;

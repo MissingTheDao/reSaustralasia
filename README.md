@@ -21,7 +21,7 @@ changes nothing in it and copies what it needs into a folder of its own. Nothing
 - **A wide, sharp picture** in the size of your window, with as many frames per second as your screen can show. The game itself keeps its 25 steps per second.
 - **Sharp letters and menus,** drawn along the lines of the original ones. The clock, the weapons and all else that lies over a battle keep the original pixels, without the blur.
 - **The light of the PlayStation version:** pigs have a bright side and a dark side. In looks, that is.
-- **Controllers:** plug one in while you play. Both sticks work, and the texts show the buttons of the one you hold. Pull it out in your turn, and the game pauses.
+- **Controllers:** plug one in while you play. Both sticks work, and the texts show the buttons of the one you hold. Pull it out in your turn, and the game pauses. Several players can pass one round, or everybody takes one of their own.
 - **A mouse** in all menus and in the pause.
 - **Voices you can hear:** in Modern, the music gets softer while somebody speaks.
 - **Surround** for 5.1 and 7.1: what blows up behind you is meant to be heard behind you. Whether it is, see [Not in the rations yet](#not-in-the-rations-yet).

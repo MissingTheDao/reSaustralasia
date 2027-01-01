@@ -23,6 +23,8 @@ pub(super) const PICTURES: [usize; 27] = [
     120, // barrel
 ];
 
+pub(super) const BAND: u16 = picture::BAND;
+
 mod picture {
     pub const BOARD: u16 = 1;
     pub const WHEELS: u16 = 2;
@@ -109,7 +111,8 @@ impl TeamPage {
 
 /// The box of a line.
 pub(super) fn line_box(line: usize) -> TextBox {
-    const ROWS: [i32; NATIONS] = [369, 407, 447, 489, 527, 567];
+    /// One more than there are nations: the page of several players has room for it.
+    const ROWS: [i32; NATIONS + 1] = [369, 407, 447, 489, 527, 567, 607];
     wider([687, ROWS[line], 180])
 }
 

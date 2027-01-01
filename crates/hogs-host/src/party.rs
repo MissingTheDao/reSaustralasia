@@ -1,10 +1,11 @@
 //! Several players at one PC: who plays, where, with which squads, the battle, and what each has achieved in it.
 
+use hogs_render::hud::text::letters;
 use hogs_render::hud::Hud;
 use hogs_render::pages::menu::board::Naming;
 use hogs_render::pages::menu::levels::{By, LevelsPage};
 use hogs_render::pages::menu::party_squad::PartySquadPage;
-use hogs_render::pages::menu::players::PlayersPage;
+use hogs_render::pages::menu::players::{Holder, Plain, PlayersPage};
 use hogs_render::pages::menu::question::About;
 use hogs_render::pages::menu::{Wanted, ACCEPT, BACK, ESCAPE};
 use hogs_render::pages::score::{LineUp, ScorePage};
@@ -18,7 +19,9 @@ use hogs_sim::war::Secrets;
 use hogs_sim::world::World;
 
 use crate::app::App;
+use crate::choices::{Language, Words};
 use crate::career::{draw, open, Troop};
+use crate::hands::Hands;
 use crate::pictures::Picture;
 use crate::recording::Beginning;
 
@@ -26,6 +29,9 @@ use crate::recording::Beginning;
 #[derive(Clone, Copy)]
 pub(crate) struct Table {
     places: [Place; PLACES],
+    /// Everybody has a controller of their own, and which.
+    has_own: bool,
+    holders: [Option<Holder>; PLACES],
     rules: PartyRules,
     /// Of the levels made by lot.
     features: Features,
@@ -33,7 +39,19 @@ pub(crate) struct Table {
 
 impl Default for Table {
     fn default() -> Table {
-        Table { places: AT_FIRST, rules: PartyRules::default(), features: Features::default() }
+        Table { places: AT_FIRST, has_own: false, holders: [None; PLACES], rules: PartyRules::default(), features: Features::default() }
+    }
+}
+
+impl Table {
+    /// Who holds what, if everybody has a controller of their own. Those who play sit at the first places, in the same order.
+    fn hands(&self, has_no: bool) -> Option<Hands> {
+        let players = self.places.into_iter().filter(|&place| place != Place::Nobody).map(|place| place == Place::Person).zip(self.holders);
+        self.has_own.then(|| Hands::new(players, has_no))
+    }
+
+    fn keep(&mut self, hands: &Hands) {
+        self.holders.iter_mut().zip(hands.holders()).for_each(|(before, now)| *before = now);
     }
 }
 
@@ -68,9 +86,18 @@ impl App<'_> {
 
     fn party_of(&mut self, company: &mut Troop, table: &mut Table, hud: &Hud, random: &mut Random) -> Result<Option<()>, String> {
         loop {
-            let mut players = PlayersPage::load(self.files, table.places)?;
+            // The plain page, on which nobody has to know how four can play.
+            const TURN: Words = ["LINKS ODER RECHTS:", "LEFT OR RIGHT:", "GAUCHE OU DROITE :", "IZDA. O DCHA.:"];
+            const ONE: Words = ["EIN CONTROLLER", "ONE CONTROLLER", "UNE SEULE MANETTE", "UN SOLO MANDO"];
+            const OWN: Words = ["EIGENE CONTROLLER", "OWN CONTROLLERS", "CHACUN LA SIENNE", "MANDOS PROPIOS"];
+            const CHOICE: Words = ["EINER FÜR ALLE ODER JEDER SEINEN", "ONE FOR ALL OR ONE FOR EACH", "UNE POUR TOUS OU CHACUN LA SIENNE", "UNO PARA TODOS O UNO PARA CADA UNO"];
+            const TAKE: Words = ["JEDER DRÜCKT EINMAL EINEN KNOPF", "EVERYBODY PRESSES A BUTTON", "CHACUN APPUIE SUR UN BOUTON", "QUE CADA UNO PULSE UN BOTÓN"];
+            let word = |words: Words| letters(words[Language::of(hud.texts()) as usize]);
+            let hint = self.looks().is_tidy.then(|| Plain { turn: word(TURN), ways: [word(ONE), word(OWN)], choice: word(CHOICE), take: word(TAKE) });
+            let mut players = PlayersPage::load(self.files, table.places, hint)?;
+            (players.has_own, players.holders) = (table.has_own && self.looks().is_tidy, table.holders);
             let wanted = unless_closed!(self.show(&mut players, hud));
-            table.places = *players.places();
+            (table.places, table.has_own, table.holders) = (*players.places(), players.has_own, players.holders);
             if wanted != Wanted::Seated {
                 return Ok(Some(()));
             }
@@ -116,26 +143,38 @@ impl App<'_> {
                 }
                 continue;
             };
-            match unless_closed!(self.squads(several, company, hud, random)) {
+            match unless_closed!(self.squads(several, table, company, hud, random)) {
                 Then::Levels => continue,
                 Then::ToMain => return Ok(Some(true)),
                 Then::Battle => {}
             }
             self.keep_picture()?;
             unless_closed!(self.run_into_dark(hud, company, random));
-            while unless_closed!(self.fight_and_count(several, levels.made, &table.features, company, hud, random)) {}
+            while unless_closed!(self.fight_and_count(several, levels.made, table, company, hud, random)) {}
             has_fought = true;
             levels = LevelsPage::load(self.files, several.squads.len(), table.rules, table.features)?;
         }
     }
 
-    /// The page of each player's squad.
-    fn squads(&mut self, several: &mut Several, company: &mut Troop, hud: &Hud, random: &mut Random) -> Result<Option<Then>, String> {
+    /// The page of each player's squad. With controllers of their own only its owner can do something there.
+    fn squads(&mut self, several: &mut Several, table: &mut Table, company: &mut Troop, hud: &Hud, random: &mut Random) -> Result<Option<Then>, String> {
+        self.page_of = table.hands(self.looks().has_no).map(|hands| (hands, None));
+        let then = self.squads_of(several, company, hud, random);
+        if let Some((hands, _)) = self.page_of.take() {
+            table.keep(&hands);
+        }
+        then
+    }
+
+    fn squads_of(&mut self, several: &mut Several, company: &mut Troop, hud: &Hud, random: &mut Random) -> Result<Option<Then>, String> {
         let texts = hud.texts();
         let of_menus = |number| texts.of_menus(number);
         let mut player = 0;
         while player < several.squads.len() {
             random.draw();
+            if let Some((hands, page_of)) = &mut self.page_of {
+                *page_of = Some(player).filter(|&player| hands.is_person(player));
+            }
             let mut page = PartySquadPage::load(self.files, several, player, &company.pigs, *random)?;
             let next = loop {
                 match unless_closed!(self.show(&mut page, hud)) {
@@ -166,7 +205,7 @@ impl App<'_> {
     }
 
     /// `true`: the same once more.
-    fn fight_and_count(&mut self, several: &mut Several, made: Option<(Group, By)>, features: &Features, company: &Troop, hud: &Hud, random: &mut Random) -> Result<Option<bool>, String> {
+    fn fight_and_count(&mut self, several: &mut Several, made: Option<(Group, By)>, table: &mut Table, company: &Troop, hud: &Hud, random: &mut Random) -> Result<Option<bool>, String> {
         // It stands there while the battle is made ready.
         self.hang(&Picture::several(self.files)?, Around::Backdrop, true)?;
         self.screen.draw_still();
@@ -179,14 +218,20 @@ impl App<'_> {
             volumes: self.own.sound.percent(),
             names: several.names(|number| hud.texts().of_menus(number)),
         };
-        let (state, world) = unless_closed!(self.fight(&beginning));
+        let mut hands = table.hands(self.looks().has_no);
+        let end = self.fight(&beginning, &mut hands);
+        // Whoever has got another one on the way keeps it.
+        if let Some(hands) = hands {
+            table.keep(&hands);
+        }
+        let (state, world) = unless_closed!(end);
         if world.faults.stopped_by.is_some() {
             return Ok(Some(false));
         }
         // The players have looked at a level made by lot and want another one. After a word that somebody has written it is a new word, too.
         if let (State::Quit, Some((group, by))) = (state, made) {
             let by = if by == By::Wishes { By::Wishes } else { By::Luck };
-            several.make_level(group, recipe(by, features, random));
+            several.make_level(group, recipe(by, &table.features, random));
             return Ok(Some(true));
         }
         let nations: Vec<usize> = beginning.choice.squads.iter().map(|squad| squad.nation as usize).collect();
@@ -205,6 +250,9 @@ impl App<'_> {
         page.art.has_soft_letters = !self.looks().is_tidy;
         let canvas = open(&mut self.screen, &page.art)?;
         let mut pigs = LineUp::new(score, random);
+        if self.looks().is_tidy {
+            pigs.stand_closer();
+        }
         let done = self.on_touch(|screen, _, touch, milliseconds| {
             // This page is pressed anywhere.
             let pressed = touch.pressed | if touch.mouse.chose { ACCEPT } else { 0 };

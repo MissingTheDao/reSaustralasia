@@ -13,6 +13,7 @@ use hogs_render::hud::art::{backdrop, set_hard_letters, set_redrawn_pictures};
 use hogs_render::hud::Hud;
 use hogs_render::hud::text::{letters, Letters, Texts};
 use hogs_render::pages::help::{Help, Signs, Topic};
+use hogs_render::pages::menu::players::{Holder, Owner, Presses};
 use hogs_render::pages::menu::sound::{Mode, Settings as SoundSettings};
 use hogs_render::pages::menu::{click, ACCEPT, BACK};
 use hogs_render::pages::{on_page, Canvas};
@@ -33,6 +34,7 @@ use hogs_sound::{files_of_battle, Manner, Output, Sound};
 use crate::background::{Ahead, Paper};
 use crate::career::{at_place, Left};
 use crate::choices::{name_of, Language, Words};
+use crate::hands::{Hands, Notice, Plugged};
 use crate::first_start::{ask_for_game, Before, End};
 use crate::menus::Goes;
 use crate::journal;
@@ -43,6 +45,7 @@ use crate::pads::{letter_of, Pads};
 use crate::pictures::Picture;
 use crate::picture_rate::{Limiter, PictureRate};
 use crate::recording::{Beginning, Recorder, Stop};
+use crate::rumble::Motors;
 use crate::script::Script;
 use crate::show::{Course, Looks, Player, Show};
 use crate::steps::Steps;
@@ -75,6 +78,8 @@ pub struct App<'f> {
     pub help_place: Option<[f32; 4]>,
     /// Of the menus, while no battle is going on.
     pub sound: Option<Sound<'f>>,
+    /// While the pages of the squads are shown and everybody has a controller of their own: who holds what, and whose page it is. Nobody: a computer's squad.
+    pub page_of: Option<(Hands, Option<usize>)>,
     /// Whether somebody has closed it.
     pub is_closed: bool,
     /// Since when no picture could be shown, once the journal has heard of it.
@@ -128,6 +133,11 @@ pub struct Touch {
     pub has_help: bool,
     /// In pixels of the picture.
     pub mouse: Mouse,
+    /// The same for each controller by itself.
+    pub hands: Presses,
+    /// The one player whose page it is, if it is not for all.
+    pub owner: Option<Owner>,
+    pub notice: Option<Notice>,
     /// What the pages name in place of keys, if a pad is there and its buttons are to be named.
     pub signs: Option<Signs>,
 }
@@ -136,11 +146,12 @@ pub struct Touch {
 pub(crate) struct Held {
     keys: u32,
     devices: Option<Devices>,
+    plugged: Option<Plugged>,
 }
 
 impl Default for Held {
     fn default() -> Held {
-        Held { keys: u32::MAX, devices: None }
+        Held { keys: u32::MAX, devices: None, plugged: None }
     }
 }
 
@@ -222,7 +233,7 @@ impl<'f> App<'f> {
                 let squads = nations.map(|nation| Squad::recruit(nation, &mut random)).collect();
                 let choice = Choice { mission: map, simple_weapons: false, recipe: None, enemy_is_perfect: false, squads, party: Some(party), seed: random.draw() as u32 };
                 let beginning = Beginning { choice, computers_walk: self.computers_walk(), repairs: self.repairs(), has_speech: self.own.sound.has_speech, volumes: self.own.sound.percent(), names };
-                return self.fight(&beginning).map(|_| ());
+                return self.fight(&beginning, &mut None).map(|_| ());
             }
             First::Campaign(place) => {
                 let war = at_place(nation, place, &mut random);
@@ -366,6 +377,12 @@ impl<'f> App<'f> {
         shot
     }
 
+    fn press_scripted(&mut self) {
+        if let Some(key) = self.script.as_mut().and_then(Script::take_key) {
+            self.pads.press(key);
+        }
+    }
+
     /// Whether the player has seen no picture for a while. A single one that is missing does not count.
     fn is_dark(&self) -> bool {
         const LONG: Duration = Duration::from_millis(300);
@@ -412,22 +429,41 @@ impl<'f> App<'f> {
         }
         self.follow_window(&events);
         let shot = self.obey_script();
-        let mouse = self.mouse(&events);
+        let mut mouse = self.mouse(&events);
         self.pads.poll();
-        let devices = self.pads.take(self.window.is_active());
+        self.press_scripted();
+        let plugged = self.pads.plugged(self.window.is_active());
+        let mut devices = self.pads.take(self.window.is_active());
         let has_no = self.looks().has_no;
         let bindings = if has_no { Bindings::CONSOLE.with_no() } else { Bindings::CONSOLE };
+        let hands = held.plugged.as_ref().map_or(Presses::default(), |before| plugged.presses(before, &bindings));
+        let (mut owner, mut notice) = (None, None);
+        if let Some((hands, Some(player))) = &mut self.page_of {
+            if hands.look_at_page(&plugged, &bindings, *player) {
+                journal::note(&format!("controllers: {:?}", hands.holders()));
+            }
+            let holder = hands.in_turn();
+            (devices, notice) = (hands.devices_in_turn(), hands.notice());
+            owner = Some(Owner { number: hands.number_of(*player), holder });
+            self.pads.hand_over(holder.unwrap_or(Holder::Keyboard));
+            // The mouse goes with the keyboard.
+            if holder != Some(Holder::Keyboard) {
+                mouse = Mouse { at: mouse.at, ..Mouse::default() };
+                self.has_mouse = false;
+            }
+        }
         let now = pad::read(&devices, &bindings, false).0;
         let mut touch = touched(&devices, held.devices.as_ref(), now & !held.keys);
         touch.refuses = has_no && (touch.buttons & button::EAST != 0 || mouse.refused);
         touch.pressed |= mouse.keys();
         touch.mouse = mouse;
+        (touch.hands, touch.owner, touch.notice) = (hands, owner, notice);
         touch.signs = self.pads.kind().filter(|_| self.looks().names_buttons).map(|(pad, has_middle)| Signs::of_pad(pad, has_middle, has_no));
         if touch.key.is_some() || touch.buttons != 0 {
             self.has_mouse = false;
         }
         self.window.show_pointer(self.has_mouse);
-        *held = Held { keys: now, devices: Some(devices) };
+        *held = Held { keys: now, devices: Some(devices), plugged: Some(plugged) };
         Some((touch, shot))
     }
 
@@ -453,14 +489,14 @@ impl<'f> App<'f> {
             self.sound = None;
             return Ok(None);
         }
-        self.fight(beginning)
+        self.fight(beginning, &mut None)
     }
 
     /// A battle, which is written down. Nothing: the window was closed.
-    pub(crate) fn fight(&mut self, beginning: &Beginning) -> Result<Option<(State, World)>, String> {
+    pub(crate) fn fight(&mut self, beginning: &Beginning, hands: &mut Option<Hands>) -> Result<Option<(State, World)>, String> {
         self.sound = None;
         let recorder = record(&self.plays, beginning, since_1970().as_secs());
-        let end = self.watch(beginning, Player::Person(recorder))?;
+        let end = self.watch(beginning, Player::Person(recorder), hands)?;
         // Whoever has changed the volumes in the pause wants them so from now on.
         if let Some((_, world)) = &end {
             let volumes = world.stage.volumes.map(|percent| (percent.clamp(0, 100) / 10) as u8);
@@ -543,8 +579,9 @@ impl<'f> App<'f> {
         }
     }
 
-    /// Shows a battle to its end. Gives back how it ended and stands then, nothing if the window was closed.
-    pub fn watch(&mut self, beginning: &Beginning, player: Player<'f>) -> Result<Option<(State, World)>, String> {
+    /// Shows a battle to its end. Gives back how it ended and stands then, nothing if the window was closed. `hands`: who holds what, if everybody has
+    /// a controller of their own; it may change on the way.
+    pub fn watch(&mut self, beginning: &Beginning, player: Player<'f>, hands: &mut Option<Hands>) -> Result<Option<(State, World)>, String> {
         let looks = Looks { bindings: self.own.bindings(), ..self.looks() };
         // The third of the menu's sound modes is something of its own. A battle opens the device for it; the menus have nothing that comes
         // from a place.
@@ -552,7 +589,7 @@ impl<'f> App<'f> {
             Output::Device if self.settings.get(Setting::Surround) == "real" && self.own.sound.mode == Mode::Surround => Output::Around,
             output => output,
         };
-        let mut show = Show::begin(&mut self.screen, self.files, beginning, player, output, looks)?;
+        let mut show = Show::begin(&mut self.screen, self.files, beginning, player, hands.take(), output, looks)?;
         // Until the battle is over.
         let _ahead = Ahead::read(files_of_battle(&show.world).iter().map(|file| self.game.join(file)).collect());
         let (manner, steps_back) = self.music();
@@ -576,6 +613,7 @@ impl<'f> App<'f> {
             self.follow_window(&events);
             let shot = self.obey_script();
             self.pads.poll();
+            self.press_scripted();
             // The mouse counts only in the menu of the pause.
             let mouse = self.mouse(&events);
             let paused = show.pause();
@@ -591,7 +629,11 @@ impl<'f> App<'f> {
                 }
             };
             if key != 0 {
-                self.pads.press(looks.bindings.key_for(key));
+                let key = looks.bindings.key_for(key);
+                match &mut show.hands {
+                    Some(hands) => hands.press(key),
+                    None => self.pads.press(key),
+                }
             }
             journal::step("a step of the battle");
             let now = Instant::now();
@@ -605,10 +647,16 @@ impl<'f> App<'f> {
                 self.pads.forget();
             }
             for _ in 0..if stands_still { 0 } else { steps.after(passed) } {
+                show.look(&self.pads.plugged(self.window.is_active()));
                 let devices = self.pads.take(self.window.is_active());
+                let owner = show.hands.as_ref().map(Hands::in_turn);
+                if let Some(Some(holder)) = owner {
+                    self.pads.hand_over(holder);
+                }
                 show.show_pad(self.pads.kind().map(|(pad, _)| pad));
                 let (course, motors) = show.step(&devices)?;
-                self.pads.shake(motors);
+                // With controllers of their own nobody's shakes while the computer plays.
+                self.pads.shake(if owner == Some(None) { Motors::default() } else { motors });
                 match course {
                     Course::GoesOn => continue,
                     Course::Over(state) => end = Some(state),
@@ -621,6 +669,7 @@ impl<'f> App<'f> {
                 }
                 break;
             }
+            show.look(&self.pads.plugged(self.window.is_active()));
             if end.is_none() && answers_at_once && show.has_answer(&self.pads.look(self.window.is_active())) {
                 let devices = self.pads.take(self.window.is_active());
                 if let Course::Over(state) = show.answer(&devices)? {
@@ -650,6 +699,7 @@ impl<'f> App<'f> {
         }
         // Only battles are.
         self.screen.make_coarse(false);
+        *hands = show.hands.take();
         let is_person = show.is_played();
         let world = show.end(&mut self.screen)?;
         if let Some(fault) = world.faults.stopped_by.filter(|_| end.is_some()) {
@@ -680,6 +730,7 @@ pub fn crash_words(fault: Fault) -> Words {
         Fault::NothingToEnter => ["Ein Schwein steigt ein, wo nichts ist.", "A pig climbs into nothing.", "Un cochon monte dans le vide.", "Un cerdo se sube a la nada."],
         Fault::NoGunToFire => ["Ein Geschütz feuert, das es nicht gibt.", "A gun is fired that is not there.", "Un canon absent fait feu.", "Dispara un cañón que no existe."],
         Fault::NoGunToSee => ["Der Blick geht durch ein Visier, das es nicht gibt.", "The view goes through a sight that is not there.", "La vue passe par un viseur absent.", "La vista pasa por una mira que no existe."],
+        Fault::TooMuchAround => ["Zu viel steht um die Explosion herum.", "Too much stands around the explosion.", "Trop de choses entourent l'explosion.", "Hay demasiadas cosas junto a la explosión."],
         Fault::EffectLost => ["Bei zu vielen Explosionen ging eine verloren.", "One of too many explosions got lost.", "Trop d'explosions : l'une s'est perdue.", "Demasiadas explosiones: una se perdió."],
     }
 }
@@ -703,7 +754,7 @@ fn touched(now: &Devices, before: Option<&Devices>, pressed: u32) -> Touch {
     let Some(before) = before else { return Touch::default() };
     let key = now.keyboard.without(before.keyboard).first();
     let buttons = |devices: &Devices| devices.pad.map_or(0, |pad| pad.buttons);
-    Touch { pressed, typed: key.and_then(letter_of), key, buttons: buttons(now) & !buttons(before), refuses: false, has_help: false, mouse: Mouse::default(), signs: None }
+    Touch { pressed, typed: key.and_then(letter_of), key, buttons: buttons(now) & !buttons(before), refuses: false, has_help: false, mouse: Mouse::default(), hands: Presses::default(), owner: None, notice: None, signs: None }
 }
 
 /// A new squad of a nation against one of another.

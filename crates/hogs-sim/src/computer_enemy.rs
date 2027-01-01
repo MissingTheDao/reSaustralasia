@@ -174,7 +174,7 @@ impl Thinker<'_> {
         self.nearest(id, self.enemies().filter(is_aboard))
     }
 
-    /// The enemy in the middle of the largest group. `Err`: it was disturbed.
+    /// The enemy in the middle of the largest group. `Err`: it was disturbed, and then the best one so far is its enemy.
     fn largest_crowd(&mut self) -> Result<Option<ThingId>, ()> {
         let (mut found, mut most) = (None, 0);
         let mut next = self.world.pigs.first().copied();
@@ -183,6 +183,7 @@ impl Thinker<'_> {
                 let count = self.count_around(enemy, &mut 0, &mut { Plan::NONE }, true).ok_or(())?;
                 if count > 1 && most < count * 10 {
                     (found, most) = (Some(enemy), count * 10);
+                    self.me_mut().enemy = found;
                 }
             }
             next = after(&self.world.pigs, enemy);

@@ -4,6 +4,7 @@
 //! a box is pushed up. What a hit does depends on the last bit of these numbers, so sums are in its order.
 
 use crate::body::{Body, Shape};
+use crate::faults::Fault;
 use crate::ground::{Ground, SIDE, TILE};
 use crate::math::{coarse_inverse_root, coarse_root, meeting, short, whole, Matrix, Vector};
 use crate::thing::{Kind, CELLS};
@@ -674,6 +675,20 @@ pub struct Meeting {
 pub struct Found {
     pub meetings: Vec<Meeting>,
     pub surface: Option<[f32; 2]>,
+    /// So many things are near that the shipped game's list of them does not hold them.
+    pub is_too_much: bool,
+}
+
+impl World {
+    /// After every search: what the ground is like there is remembered, and whether the shipped game would have got through it.
+    pub(crate) fn remember(&mut self, found: &Found) {
+        if let Some(surface) = found.surface {
+            self.underfoot = surface;
+        }
+        if found.is_too_much {
+            self.stops_here(Fault::TooMuchAround);
+        }
+    }
 }
 
 /// A line reaches this much further than its length when others are looked for around it.
@@ -744,8 +759,10 @@ impl Search<'_> {
         if body.hollow || usize::from(self.world.thing(self.me).cell) == CELLS {
             return Found::default();
         }
+        /// The shipped game has room for fifty behind each other, the mark for the end included. What comes then is written over the place it has to go back to.
+        const ROOM: usize = 50;
         let near = self.near(body);
-        self.among(body, &near)
+        Found { is_too_much: near.len() >= ROOM, ..self.among(body, &near) }
     }
 
     /// The same among given things.

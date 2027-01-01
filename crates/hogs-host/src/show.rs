@@ -15,6 +15,9 @@ use hogs_sim::stage::{Outcome, State};
 use hogs_sim::world::{Wish, World};
 use hogs_sound::{Output, Sound};
 
+use crate::hands::{self, Plugged};
+use crate::choices::Language;
+use crate::journal;
 use crate::mouse::PauseNow;
 use crate::pad::{self, Bindings, Denial, Devices, Refusable};
 use crate::play::{answer_in_pause, open, step};
@@ -71,6 +74,8 @@ pub struct Show<'f> {
     pad: Option<Option<Pad>>,
     /// The keys the battle was told last.
     keys: u32,
+    /// Who holds what, if everybody has a controller of their own.
+    pub hands: Option<hands::Hands>,
     before: Snapshot,
     now: Snapshot,
 }
@@ -80,11 +85,16 @@ struct Hands<'a, 'f> {
     devices: &'a Devices,
     bindings: &'a Bindings,
     denial: Option<(&'a mut Denial, Refusable)>,
+    /// With these the rest counts for nothing.
+    own: Option<&'a mut hands::Hands>,
     sound: &'a mut Sound<'f>,
 }
 
 impl Shell for Hands<'_, '_> {
-    fn keys(&mut self, _: usize, moves: bool) -> (u32, u32) {
+    fn keys(&mut self, player: usize, moves: bool) -> (u32, u32) {
+        if let Some(own) = &mut self.own {
+            return own.keys(player, self.bindings, moves);
+        }
         match &mut self.denial {
             Some((denial, now)) => denial.read(self.devices, self.bindings, moves, *now),
             None => pad::read(self.devices, self.bindings, moves),
@@ -112,7 +122,7 @@ impl Shell for Repeats<'_, '_> {
 }
 
 impl<'f> Show<'f> {
-    pub fn begin(screen: &mut Screen, files: &'f dyn Files, beginning: &Beginning, player: Player<'f>, output: Output, looks: Looks) -> Result<Self, String> {
+    pub fn begin(screen: &mut Screen, files: &'f dyn Files, beginning: &Beginning, mut player: Player<'f>, hands: Option<hands::Hands>, output: Output, looks: Looks) -> Result<Self, String> {
         let world = open(files, beginning)?;
         let map = map_name(beginning.choice.mission).ok_or("there is no such mission")?;
         let (gpu, renderer) = screen.parts();
@@ -131,7 +141,11 @@ impl<'f> Show<'f> {
         let sound = Sound::open(files, world.battle.landscape, output)?;
         let rumble = Rumble::new(rumble_patterns(files)?);
         let now = Snapshot::of(&world);
-        Ok(Show { world, player, scene, hud, sound, rumble, bindings: looks.bindings, denial: looks.has_no.then(Denial::default), pad: looks.names_buttons.then_some(None), keys: 0, before: now.clone(), now })
+        if let (Player::Person(recorder), Some(hands)) = (&mut player, &hands) {
+            journal::note(&format!("controllers: {:?}", hands.holders()));
+            recorder.hold(hands.holders());
+        }
+        Ok(Show { world, player, scene, hud, sound, rumble, bindings: looks.bindings, denial: looks.has_no.then(Denial::default), pad: looks.names_buttons.then_some(None), keys: 0, hands, before: now.clone(), now })
     }
 
     /// What is written on the pad in the hands of the player.
@@ -147,9 +161,31 @@ impl<'f> Show<'f> {
         matches!(self.player, Player::Person(_))
     }
 
+    /// With controllers of their own: what each of them does now. Before every step, and before the menu of a pause may answer.
+    pub fn look(&mut self, plugged: &Plugged) {
+        let (Some(hands), Player::Person(recorder)) = (&mut self.hands, &mut self.player) else { return };
+        let waited = hands.waits_for();
+        let has_changed = hands.look(plugged, &self.bindings, &self.world);
+        if let Some(player) = hands.waits_for().filter(|_| waited.is_none()) {
+            journal::note(&format!("player {} has no controller, and it is their turn", player + 1));
+        }
+        if has_changed {
+            journal::note(&format!("controllers: {:?}", hands.holders()));
+            recorder.hold(hands.holders());
+        }
+    }
+
+    /// What the one who may answer holds, as keys of a menu.
+    fn answering(&mut self, devices: &Devices) -> u32 {
+        match &mut self.hands {
+            Some(hands) => hands.answer(&self.bindings),
+            None => pad::read(devices, &self.bindings, false).0,
+        }
+    }
+
     /// Whether the menu of a pause would answer to what is held now.
-    pub fn has_answer(&self, devices: &Devices) -> bool {
-        self.world.stage.state == State::Paused && matches!(self.player, Player::Person(_)) && pad::read(devices, &self.bindings, false).0 != self.keys
+    pub fn has_answer(&mut self, devices: &Devices) -> bool {
+        self.world.stage.state == State::Paused && matches!(self.player, Player::Person(_)) && self.answering(devices) != self.keys
     }
 
     /// The menu of the pause, if a person can answer there.
@@ -166,9 +202,10 @@ impl<'f> Show<'f> {
         let Player::Person(recorder) = &mut self.player else { return Ok(Course::GoesOn) };
         let now = Refusable::now(&self.world);
         let denial = self.denial.as_mut().map(|denial| (denial, now));
-        let mut hands = Hands { devices, bindings: &self.bindings, denial, sound: &mut self.sound };
+        let mut hands = Hands { devices, bindings: &self.bindings, denial, own: self.hands.as_mut(), sound: &mut self.sound };
         let outcome = recorder.answer(&mut self.world, &heard, &mut hands, answer_in_pause).map_err(|e| format!("the play can not be recorded: {e}"))?;
-        self.keys = pad::read(devices, &self.bindings, false).0;
+        self.keys = self.answering(devices);
+        self.hands.iter_mut().for_each(hands::Hands::forget);
         self.tell();
         Ok(course(outcome))
     }
@@ -207,7 +244,7 @@ impl<'f> Show<'f> {
             Player::Person(recorder) => {
                 let now = Refusable::now(&self.world);
                 let denial = self.denial.as_mut().map(|denial| (denial, now));
-                let mut hands = Hands { devices, bindings: &self.bindings, denial, sound: &mut self.sound };
+                let mut hands = Hands { devices, bindings: &self.bindings, denial, own: self.hands.as_mut(), sound: &mut self.sound };
                 recorder.step(&mut self.world, &heard, &mut hands, step).map_err(|e| format!("the play can not be recorded: {e}"))?
             }
             Player::Recording(replay) => match replay.step(&mut self.world, |world, shell| step(world, &mut Repeats { answers: shell, sound: &mut self.sound })) {
@@ -215,7 +252,8 @@ impl<'f> Show<'f> {
                 Err(stop) => return Ok((Course::RanOut(stop), Motors::default())),
             },
         };
-        self.keys = pad::read(devices, &self.bindings, false).0;
+        self.keys = self.answering(devices);
+        self.hands.iter_mut().for_each(hands::Hands::forget);
         self.tell();
         self.before = std::mem::replace(&mut self.now, Snapshot::of(&self.world));
         self.scene.step(&self.now);
@@ -230,7 +268,12 @@ impl<'f> Show<'f> {
         self.scene.draw(gpu, renderer, &self.before, &self.now, part, size);
         screen.begin_overlay();
         let (gpu, renderer) = screen.parts();
-        self.hud.draw(gpu, renderer, &self.world, part, size)
+        self.hud.draw(gpu, renderer, &self.world, part, size)?;
+        if let Some(notice) = self.hands.as_ref().and_then(hands::Hands::notice) {
+            let words = notice.words(Language::of(self.hud.texts()));
+            self.hud.draw_choice(gpu, renderer, &words, 0, size);
+        }
+        Ok(())
     }
 
     /// Ends the sounds and, if a person has played, the recording. What lies on the graphics card goes.

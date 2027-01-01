@@ -5,6 +5,7 @@ use hogs_formats::model::{Bone, BONES};
 use hogs_formats::movement::Pose;
 
 use crate::math::{short, whole};
+use crate::waves::Waves;
 
 /// A turn and a place, as the drawing part of the game writes them: a corner times the turn's rows, one after the other.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,14 +21,14 @@ impl Frame {
     pub fn of_turn([x, y, z]: [f32; 3]) -> Frame {
         let [x, y, z] = [x, y, z].map(f64::from);
         let short = |v: f64| v as f32;
-        let (sin_x, cos_x) = (short(x.sin()), short(x.cos()));
-        let (sin_y, cos_y) = (short(y.sin()), short(y.cos()));
-        let (sin_z, cos_z) = (short(z.sin()), short(z.cos()));
+        let (sin_x, cos_x) = (short(x.sine()), short(x.cosine()));
+        let (sin_y, cos_y) = (short(y.sine()), short(y.cosine()));
+        let (sin_z, cos_z) = (short(z.sine()), short(z.cosine()));
         // In two products a sine or cosine still has its full length.
-        let cos_z_sin_y = short(z.cos() * f64::from(sin_y));
+        let cos_z_sin_y = short(z.cosine() * f64::from(sin_y));
         let sin_z_sin_y = sin_z * sin_y;
         let turn = [
-            [cos_z * cos_y, short(x.sin() * f64::from(cos_z_sin_y)) - sin_z * cos_x, cos_x * cos_z_sin_y + sin_z * sin_x],
+            [cos_z * cos_y, short(x.sine() * f64::from(cos_z_sin_y)) - sin_z * cos_x, cos_x * cos_z_sin_y + sin_z * sin_x],
             [sin_z * cos_y, sin_x * sin_z_sin_y + cos_z * cos_x, cos_x * sin_z_sin_y - cos_z * sin_x],
             [-sin_y, cos_y * sin_x, cos_y * cos_x],
         ];

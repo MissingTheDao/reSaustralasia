@@ -4,6 +4,7 @@
 
 use std::io::Write;
 
+use hogs_render::pages::menu::players::Holder;
 use hogs_sim::campaign::{Choice, Party};
 use hogs_sim::chance::{Code, Recipe};
 use hogs_sim::faults::Repairs;
@@ -16,7 +17,7 @@ use hogs_sim::world::{ThingId, World};
 
 const MARK: &[u8; 8] = b"HOGSPLAY";
 /// Goes up when the format changes, or the battle in such a way that old plays would run differently.
-const VERSION: u32 = 9;
+const VERSION: u32 = 10;
 /// In plays of this one the computer's pigs never walked, and it says nothing about that.
 const BEFORE_WALKING: u32 = 5;
 /// Up to this one everything was repaired that stops the shipped game, and the plays do not say so.
@@ -31,6 +32,8 @@ const NEW_ANSWERS: u8 = 1;
 const NOTE: u8 = 2;
 /// Not a whole step: only the menu of a pause got the keys.
 const ANSWER: u8 = 4;
+/// Before the step somebody got another controller. Only where everybody has one of their own.
+const HOLDERS: u8 = 8;
 const END: u8 = 0x80;
 
 /// What was settled before the battle began.
@@ -164,12 +167,31 @@ impl Shell for Listening<'_> {
     }
 }
 
+/// Nothing, the keyboard, and the pads after it.
+fn number_of(holder: Option<Holder>) -> u32 {
+    match holder {
+        None => 0,
+        Some(Holder::Keyboard) => 1,
+        Some(Holder::Pad(number)) => 1 + u32::from(number),
+    }
+}
+
+fn holder_of(number: u32) -> Option<Holder> {
+    match number {
+        0 => None,
+        1 => Some(Holder::Keyboard),
+        number => Some(Holder::Pad((number - 1) as u8)),
+    }
+}
+
 /// Writes a play down while it is played. A play that breaks off is whole up to its last second.
 pub struct Recorder<W: Write> {
     out: W,
     waiting: Vec<u8>,
     last: Vec<u32>,
     steps: u32,
+    /// Who holds what from the next step on, if that has changed.
+    holders: Option<Vec<Option<Holder>>>,
 }
 
 impl<W: Write> Recorder<W> {
@@ -205,7 +227,12 @@ impl<W: Write> Recorder<W> {
         }
         out.write_all(&bytes)?;
         out.flush()?;
-        Ok(Recorder { out, waiting: Vec::new(), last: Vec::new(), steps: 0 })
+        Ok(Recorder { out, waiting: Vec::new(), last: Vec::new(), steps: 0, holders: None })
+    }
+
+    /// From the next step on everybody has this in the hands.
+    pub fn hold(&mut self, holders: Vec<Option<Holder>>) {
+        self.holders = Some(holders);
     }
 
     /// One step: `step` does it with the shell it is given, after the battle was told what it hears.
@@ -230,7 +257,12 @@ impl<W: Write> Recorder<W> {
         let heard = listening.heard;
         self.steps += 1;
         let (is_new, notes) = (heard != self.last, self.steps.is_multiple_of(NOTE_EVERY));
-        self.waiting.push(kind | if is_new { NEW_ANSWERS } else { 0 } | if notes { NOTE } else { 0 });
+        let holders = self.holders.take();
+        self.waiting.push(kind | if holders.is_some() { HOLDERS } else { 0 } | if is_new { NEW_ANSWERS } else { 0 } | if notes { NOTE } else { 0 });
+        if let Some(holders) = holders {
+            put(&mut self.waiting, holders.len() as u32);
+            holders.into_iter().for_each(|holder| put(&mut self.waiting, number_of(holder)));
+        }
         if is_new {
             put(&mut self.waiting, heard.len() as u32);
             heard.iter().for_each(|&answer| put(&mut self.waiting, answer));
@@ -261,6 +293,8 @@ pub struct Replay<'a> {
     left: &'a [u8],
     answers: Vec<u32>,
     pub steps: u32,
+    /// What everybody holds, if all have a controller of their own.
+    pub holders: Vec<Option<Holder>>,
 }
 
 /// Why a replay does not go on.
@@ -303,7 +337,7 @@ impl<'a> Replay<'a> {
     pub fn read(bytes: &'a [u8]) -> Result<(Beginning, Self), Stop> {
         let unreadable = |what: &str| Stop::Unreadable(what.into());
         let left = bytes.strip_prefix(MARK).ok_or_else(|| unreadable("this is not a recorded play"))?;
-        let mut replay = Replay { left, answers: Vec::new(), steps: 0, version: 0 };
+        let mut replay = Replay { left, answers: Vec::new(), steps: 0, holders: Vec::new(), version: 0 };
         let mut next = || replay.number().ok_or_else(|| unreadable("it has no beginning"));
         let version = next()?;
         if !(BEFORE_WALKING..=VERSION).contains(&version) {
@@ -366,8 +400,12 @@ impl<'a> Replay<'a> {
         if kind == END {
             return Err(Stop::End);
         }
-        if kind & !(NEW_ANSWERS | NOTE | ANSWER) != 0 {
+        if kind & !(NEW_ANSWERS | NOTE | ANSWER | HOLDERS) != 0 {
             return Err(Stop::Unreadable(format!("a step of an unknown kind after {}", self.steps)));
+        }
+        if kind & HOLDERS != 0 {
+            let count = self.number().ok_or(Stop::BrokenOff)?;
+            self.holders = (0..count).map(|_| self.number().map(holder_of)).collect::<Option<_>>().ok_or(Stop::BrokenOff)?;
         }
         if kind & NEW_ANSWERS != 0 {
             let count = self.number().ok_or(Stop::BrokenOff)?;
@@ -451,13 +489,37 @@ mod tests {
     fn an_older_play_has_the_repairs() {
         let (mut file, _) = play(200);
         let (version, repairs) = (MARK.len(), MARK.len() + 2);
-        assert_eq!((file[version], file[repairs]), (9, 1), "only the camp is repaired in it");
+        assert_eq!((file[version], file[repairs]), (10, 1), "only the camp is repaired in it");
         file[version] = 7;
         file.remove(repairs);
         let (read, mut replay) = Replay::read(&file).unwrap();
         assert_eq!((read.repairs, read.choice.mission), (Repairs { camp_ends: true, nothing_stops: true }, 25));
         let mut world = world();
         assert_eq!((0..200).filter(|_| replay.step(&mut world, step).is_ok()).count(), 200);
+    }
+
+    #[test]
+    fn who_holds_what_comes_back() {
+        let first = vec![Some(Holder::Pad(2)), None, Some(Holder::Keyboard)];
+        let later = vec![None, None, Some(Holder::Pad(1))];
+        let (mut file, mut world, mut dice) = (Vec::new(), world(), Dice(0));
+        let mut recorder = Recorder::begin(&mut file, &beginning()).unwrap();
+        for number in 0..60 {
+            match number {
+                0 => recorder.hold(first.clone()),
+                30 => recorder.hold(later.clone()),
+                _ => {}
+            }
+            recorder.step(&mut world, &Heard::default(), &mut dice, step).unwrap();
+        }
+        recorder.end().unwrap();
+        let (_, mut replay) = Replay::read(&file).unwrap();
+        let mut world = self::world();
+        for number in 0..60 {
+            assert!(replay.step(&mut world, step).is_ok());
+            assert_eq!(&replay.holders, if number < 30 { &first } else { &later });
+        }
+        assert_eq!(replay.step(&mut world, step), Err(Stop::End));
     }
 
     #[test]

@@ -46,14 +46,8 @@ fn touched(world: &mut World, id: ThingId) -> Found {
     let mut body = world.thing(id).body.clone();
     let found = Search { world, me: id, is_burst: false, before: None, lifts: false }.all(&mut body);
     world.thing_mut(id).body.place = body.place;
-    remember_surface(world, &found);
+    world.remember(&found);
     found
-}
-
-fn remember_surface(world: &mut World, found: &Found) {
-    if let Some(surface) = found.surface {
-        world.underfoot = surface;
-    }
 }
 
 fn is_only_ground(found: &Found) -> bool {
@@ -119,7 +113,7 @@ pub fn lift_out(world: &mut World, id: ThingId) -> bool {
         world.thing_mut(id).body.place.y = body.place.y;
         let found = Search { world, me: id, is_burst: false, before: None, lifts: false }.among(&mut body, &near);
         world.thing_mut(id).body.place = body.place;
-        remember_surface(world, &found);
+        world.remember(&found);
         up += STEP;
         let is_free = found.meetings.is_empty();
         if is_free || up > FAR {

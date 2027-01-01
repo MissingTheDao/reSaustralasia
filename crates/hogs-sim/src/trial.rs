@@ -9,6 +9,7 @@ use crate::math::{short, whole};
 use crate::physics;
 use crate::pig::{pig_mut, Pig};
 use crate::thing::Kind;
+use crate::waves::Waves;
 use crate::world::{ThingId, World};
 
 /// The whole strength of a shot.
@@ -78,7 +79,7 @@ struct Trials<'a> {
 pub fn try_shot(world: &mut World, Trial { ammunition: sort, from, mut to }: Trial) -> Solution {
     const ABOVE: i16 = 1000;
     let [x, z] = [0, 2].map(|i| i32::from(to[i]) - i32::from(from[i]));
-    let heading = short(1024.0 - (f64::from(x).atan2(f64::from(z)) * STEPS) as f32);
+    let heading = short(1024.0 - (f64::from(x).angle_over(f64::from(z)) * STEPS) as f32);
     if bursts_above(sort) {
         to[1] = to[1].wrapping_add(ABOVE);
     }
@@ -125,7 +126,7 @@ impl Trials<'_> {
     fn straight(&mut self, movers: Vec<ThingId>) -> bool {
         let [flat, up] = [f64::from(self.wanted).sqrt() as f32, f32::from(self.to[1]) - f32::from(self.from[1])];
         let flat = whole(flat) as i32;
-        self.aim.rise = short((f64::from(up).atan2(f64::from(flat)) * STEPS) as f32);
+        self.aim.rise = short((f64::from(up).angle_over(f64::from(flat)) * STEPS) as f32);
         self.fly(Eyes::Closed);
         let reached = apart(self.lands, self.from);
         // Where it came down is told as seen from the start, though whoever asks takes it for a place on the map.
@@ -310,8 +311,6 @@ fn touches(world: &mut World, shot: ThingId) -> bool {
     body.hollow = false;
     let found = Search { world, me: shot, is_burst: false, before: None, lifts: true }.all(&mut body);
     world.thing_mut(shot).body.place = body.place;
-    if let Some(surface) = found.surface {
-        world.underfoot = surface;
-    }
+    world.remember(&found);
     !found.meetings.is_empty()
 }

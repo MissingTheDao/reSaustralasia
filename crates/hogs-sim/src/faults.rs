@@ -31,6 +31,8 @@ pub enum Fault {
     NoGunToSee,
     /// An effect has lost its place, or its neighbour's, to a newer one.
     EffectLost,
+    /// A burst or a body has so many things around it that the list of them runs over.
+    TooMuchAround,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

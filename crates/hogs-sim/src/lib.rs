@@ -82,6 +82,7 @@ pub mod walk_part;
 pub mod walking;
 pub mod war;
 pub mod water;
+pub mod waves;
 pub mod weapon_menu;
 pub mod weapons;
 pub mod world;

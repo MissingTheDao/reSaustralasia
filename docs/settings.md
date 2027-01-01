@@ -25,7 +25,7 @@ game in both, but for *Enemies walk*.
 | Game | Enemies walk | off: they look for a way and, by a slip in the game, never find one | on: they find it and walk |
 | | Background | the battle runs on behind other windows | it pauses |
 | Fixes | Near ground | off | on: the ground right in front of the eye fits what stands on it |
-| | Texts | off | on: letters and map are not stretched, long names stay on the screen |
+| | Texts | off | on: letters and map are not stretched, long names stay on the screen; the page for several players shows all four places and says how to change them, and there everybody can take a controller of their own. Then only its owner's counts in a turn and on the pages of their squad |
 | | Faces | off: in the German game all recruits get the same face | on |
 | | Music | off: lower volumes hit speech harder than music | on: one volume for all, and the music stops in a pause |
 | | Last mission | off | on: a last mission that was won too dearly can be fought again |
@@ -40,7 +40,7 @@ These keep the game from stopping. Whoever wants the shipped game to the end swi
 | Switch | What happens in the shipped game, and with the switch off | On |
 |---|---|---|
 | *Campaign end* | When the last mission is won with more than two pigs lost, the campaign is over and the choice of levels for several players comes. The way back leads to the main menu; whoever begins a battle from there crashes the shipped game, and gets a message here | the campaign is over, too, and the main menu comes |
-| *Crash guard* | The shipped game crashes when a pig climbs into something that is not there, when a gun that is not there is fired or the view jumps to it, and when an effect loses its place because of too many explosions. Here the battle ends then, and a message says why | nothing happens, and the battle goes on |
+| *Crash guard* | The shipped game crashes when a pig climbs into something that is not there, when a gun that is not there is fired or the view jumps to it, when an effect loses its place because of too many explosions, and when fifty things or more stand around an explosion, as in a dense wood. Here the battle ends then, and a message says why | nothing happens, and the battle goes on |
 | *Camp end* | Without its only pig the training camp stands still for ever. Our pause still opens and leads out. The game takes good care of that pig, though: we have found no way to lose it, on no tile of the camp | the camp counts as failed |
 
 While *Last mission* is on, *Campaign end* has no part in it.

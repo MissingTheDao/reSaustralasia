@@ -7,6 +7,7 @@ pub mod choices;
 pub mod clock;
 pub mod films;
 pub mod first_start;
+pub mod hands;
 pub mod menus;
 pub mod journal;
 pub mod mouse;

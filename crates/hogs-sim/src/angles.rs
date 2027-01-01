@@ -1,6 +1,7 @@
 //! Distances and directions in whole numbers, for all that is aimed, steered and measured.
 
 use crate::math::whole;
+use crate::waves::Waves;
 
 /// Steps in one radian; the original has a slightly different number here than for the angles of a matrix.
 /// Only the direction of a gun is worked out with these.
@@ -10,7 +11,7 @@ pub(crate) const STEPS: f64 = 651.898_628_763_671_2;
 /// Cosine and sine of an angle in the game's steps.
 pub(crate) fn cos_sin(angle: i32) -> (f64, f64) {
     let radians = (angle & 0xfff) as f32 * (2.0 * std::f32::consts::PI) * (1.0 / 4096.0);
-    (f64::from(radians).cos(), f64::from(radians).sin())
+    (f64::from(radians).cosine(), f64::from(radians).sine())
 }
 
 /// A whole number times a fraction, rounded to single precision.
@@ -29,7 +30,7 @@ pub fn direction(x: i32, y: i32) -> i32 {
     if x == 0 && y == 0 {
         return 0;
     }
-    whole((f64::from(y).atan2(f64::from(x)) * STEPS) as f32) as i32 & 0xfff
+    whole((f64::from(y).angle_over(f64::from(x)) * STEPS) as f32) as i32 & 0xfff
 }
 
 /// The distance of two places, cut to a whole number.

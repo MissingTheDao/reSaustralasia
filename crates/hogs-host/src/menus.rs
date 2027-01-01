@@ -13,7 +13,7 @@ use hogs_render::pages::menu::files::{FilesPage, Kept, PLACES};
 use hogs_render::pages::menu::levels::LevelsPage;
 use hogs_render::pages::menu::panel::{Panel, PanelPage};
 use hogs_render::pages::menu::party_squad::PartySquadPage;
-use hogs_render::pages::menu::players::PlayersPage;
+use hogs_render::pages::menu::players::{Owner, PlayersPage};
 use hogs_render::pages::menu::question::{About, QuestionPage};
 use hogs_render::pages::menu::settings::SettingsPage;
 use hogs_render::pages::menu::team::TeamPage;
@@ -57,6 +57,8 @@ pub(crate) trait Page {
     fn click(&mut self, number: Option<usize>, _: [f32; 2]) -> Option<Wanted> {
         number.and_then(|_| self.touch(&Touch { pressed: ACCEPT, ..Touch::default() }))
     }
+    /// Whose page it is, if it is not for all.
+    fn belongs_to(&mut self, _: Option<Owner>) {}
     /// Its name for the journal.
     fn name(&self) -> &'static str {
         std::any::type_name::<Self>().rsplit("::").next().unwrap_or_default()
@@ -86,7 +88,28 @@ macro_rules! plain_page {
         }
     })* };
 }
-plain_page!(FilesPage: Topic::CHOOSE_OR_GO_BACK, CreditsPage: Topic::CREDITS, PlayersPage: Topic::PLAYERS, LevelsPage: Topic::LEVELS, SettingsPage: Topic::CHOOSE_OR_GO_BACK);
+plain_page!(FilesPage: Topic::CHOOSE_OR_GO_BACK, CreditsPage: Topic::CREDITS, LevelsPage: Topic::LEVELS, SettingsPage: Topic::CHOOSE_OR_GO_BACK);
+
+impl Page for PlayersPage {
+    fn sheet(&mut self) -> &mut Sheet {
+        &mut self.sheet
+    }
+    fn touch(&mut self, touch: &Touch) -> Option<Wanted> {
+        self.press_by(touch.pressed, touch.hands)
+    }
+    fn point_at(&mut self, number: usize) {
+        PlayersPage::point_at(self, number);
+    }
+    fn click(&mut self, number: Option<usize>, _: [f32; 2]) -> Option<Wanted> {
+        PlayersPage::click(self, number)
+    }
+    fn topic(&self) -> Option<Topic> {
+        Some(Topic::PLAYERS)
+    }
+    fn draw(&mut self, texts: &Texts, milliseconds: u32, window: (u32, u32)) -> Drawing {
+        PlayersPage::draw(self, texts, milliseconds, window)
+    }
+}
 
 impl Page for QuestionPage {
     fn sheet(&mut self) -> &mut Sheet {
@@ -122,6 +145,9 @@ impl Page for PartySquadPage<'_> {
     }
     fn click(&mut self, number: Option<usize>, _: [f32; 2]) -> Option<Wanted> {
         PartySquadPage::click(self, number)
+    }
+    fn belongs_to(&mut self, owner: Option<Owner>) {
+        self.owner = owner;
     }
     fn leave(&mut self) {
         PartySquadPage::leave(self);
@@ -173,6 +199,9 @@ impl Page for BoardPage {
     }
     fn topic(&self) -> Option<Topic> {
         Some(Topic::NAME)
+    }
+    fn belongs_to(&mut self, owner: Option<Owner>) {
+        self.owner = owner;
     }
     fn point_at(&mut self, number: usize) {
         BoardPage::point_at(self, number);
@@ -308,6 +337,7 @@ impl App<'_> {
         journal::page(page.name());
         let topic = self.topic.clone();
         let wanted = self.on_touch(|screen, sound, touch, milliseconds| {
+            page.belongs_to(touch.owner);
             let takes_keys = leaves_with.is_none() && page.sheet().takes_keys();
             let at = on_page(screen.size(), touch.mouse.at);
             let number = spot_at(&spots, at);
@@ -339,6 +369,11 @@ impl App<'_> {
             }
             let (gpu, renderer) = screen.parts();
             canvas.draw_with(gpu, renderer, &drawing, size, |gpu, renderer| page.draw_between(gpu, renderer, size));
+            if let Some(notice) = touch.notice {
+                screen.begin_overlay();
+                let (gpu, renderer) = screen.parts();
+                hud.draw_choice(gpu, renderer, &notice.words(Language::of(hud.texts())), 0, size);
+            }
             spots = drawing.spots;
             Ok(if stays { wanted } else { leaves_with.clone().filter(|_| page.sheet().has_left()) })
         })?;

@@ -262,9 +262,7 @@ pub fn loosen_above(world: &mut World, id: ThingId, all: bool) {
         body.place.y = f32::from(short(body.place.y).wrapping_add(LIFT));
     }
     let found = crate::contact::Search { world, me: id, is_burst: false, before: None, lifts: false }.all(&mut body);
-    if let Some(surface) = found.surface {
-        world.underfoot = surface;
-    }
+    world.remember(&found);
     // Back again. The fraction of the height is lost, and the last bits of the sides.
     body.shape = resized(body.shape, -grow);
     if !holds_all {

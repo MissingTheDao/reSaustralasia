@@ -301,9 +301,7 @@ pub fn push_apart(world: &mut World, newcomer: Option<ThingId>) -> bool {
     const STEEP: i32 = 0x200;
     let search = |world: &mut World, id: ThingId, mut body: Body| -> Vec<Option<ThingId>> {
         let found = Search { world, me: id, is_burst: false, before: None, lifts: false }.all(&mut body);
-        if let Some(surface) = found.surface {
-            world.underfoot = surface;
-        }
+        world.remember(&found);
         found.meetings.into_iter().map(|meeting| meeting.with).collect()
     };
     let mut any = false;

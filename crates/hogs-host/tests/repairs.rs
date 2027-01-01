@@ -232,6 +232,25 @@ fn a_vehicle_that_is_not_there() {
     });
 }
 
+/// A burst in a dense wood. The sixth mission has such places: a battle beside the shipped game ended there.
+#[test]
+fn a_burst_among_too_many_trees() {
+    const WIDE: i32 = 0x43;
+    const TREE: i32 = 0x2a;
+    let among = |files: &Installed, repairs, trees| {
+        let mut play = Play::begin(files, &beginning(CAMPAIGN[6], 4, repairs), std::io::sink()).unwrap();
+        until_normal(&mut play);
+        let place = play.world.thing(play.world.stage.players[1].pig.unwrap_or(play.world.pigs[0])).place();
+        for _ in 0..trees { hogs_sim::scenery::create(&mut play.world, TREE, place, 0); }
+        play.world.burst(WIDE, place, 1000, 40, 0);
+        play
+    };
+    expect(Fault::TooMuchAround, |files, repairs| among(files, repairs, 60));
+    let mut play = among(&game(), Repairs { nothing_stops: false, ..Repairs::default() }, 20);
+    play.step(&Heard::default(), &mut Held(0)).unwrap();
+    assert_eq!(play.world.faults.stopped_by, None);
+}
+
 /// By hand: the camp protects its pig from everything but a wall it is stuck on and water without a way out. On which tiles is it lost? On none.
 #[test]
 #[ignore]
@@ -269,7 +288,7 @@ fn what_is_said_about_a_crash_fits_on_the_screen() {
     use hogs_render::hud::art::{Art, Face};
     use hogs_render::hud::text::width;
     let art = Art::load(&game()).unwrap();
-    for fault in [Fault::NothingToEnter, Fault::NoGunToFire, Fault::NoGunToSee, Fault::EffectLost] {
+    for fault in [Fault::NothingToEnter, Fault::NoGunToFire, Fault::NoGunToSee, Fault::EffectLost, Fault::TooMuchAround] {
         for language in Language::ALL {
             for (i, line) in crash_notice(language, crash_words(fault), hogs_settings::Setting::NothingStops).iter().enumerate() {
                 let wide = width(&art, if i == 0 { Face::Big } else { Face::Small }, line);

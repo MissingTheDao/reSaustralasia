@@ -242,6 +242,11 @@ pub struct Denial {
 }
 
 impl Denial {
+    /// Whether its button is held.
+    pub fn is_down(devices: &Devices) -> bool {
+        devices.pad.is_some_and(|pad| pad.buttons & NO != 0)
+    }
+
     /// As [`read`], for the next step of the battle.
     pub fn read(&mut self, devices: &Devices, bindings: &Bindings, moves: bool, now: Refusable) -> (u32, u32) {
         let mut devices = *devices;

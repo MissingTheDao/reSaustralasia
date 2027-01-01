@@ -1,6 +1,8 @@
 //! Vectors, matrices and turns, computed the way the original does: every step rounded to single precision, sums in its order.
 //! `a + b + c` is not the same number as `a + (b + c)`, and a battle grows such a difference into another battle.
 
+use crate::waves::Waves;
+
 use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// A place or a direction: `y` is up.
@@ -40,11 +42,11 @@ pub fn short(x: f32) -> i16 {
 
 /// Sine and cosine come from the processor at full length and are rounded when they are stored.
 fn sin(angle: f32) -> f32 {
-    f64::from(angle).sin() as f32
+    f64::from(angle).sine() as f32
 }
 
 fn cos(angle: f32) -> f32 {
-    f64::from(angle).cos() as f32
+    f64::from(angle).cosine() as f32
 }
 
 /// An angle in the game's steps as the usual one. This is one of two ways the game does it, which differ in the last bit.
@@ -223,7 +225,7 @@ impl Matrix {
 fn steps(y: f32, x: f32) -> i32 {
     /// Steps in one radian; the original's own number, a little off.
     const STEPS: f64 = 651.898_646_923_035_9;
-    whole((f64::from(y).atan2(f64::from(x)) * STEPS) as f32) as i32
+    whole((f64::from(y).angle_over(f64::from(x)) * STEPS) as f32) as i32
 }
 
 impl Mul for Matrix {

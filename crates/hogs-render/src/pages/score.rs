@@ -153,6 +153,15 @@ impl LineUp {
         LineUp { pigs: pigs.collect(), passes: 0, part: 0.0 }
     }
 
+    /// Four stand a little closer, so that the last one is seen whole. In the original the edge of the screen cuts it off.
+    pub fn stand_closer(&mut self) {
+        const CLOSER: i32 = 18;
+        const MANY: usize = 4;
+        if self.pigs.len() >= MANY {
+            (0..).zip(&mut self.pigs).for_each(|(i, pig)| pig.place[0] -= CLOSER * i);
+        }
+    }
+
     /// Up to this moment since the page opened.
     pub fn go_on(&mut self, milliseconds: u32, movements: &Movements) {
         /// Of [`STEPS`], in a millisecond.

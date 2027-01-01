@@ -5,13 +5,17 @@ use sdl3_sys::everything::*;
 use std::ffi::{c_int, CStr};
 
 use hogs_render::hud::buttons::Pad;
+use hogs_render::pages::menu::players::Holder;
 
+use crate::hands::Plugged;
 use crate::pad::{button, Devices, Held, PadState};
 use crate::rumble::Motors;
 
 struct Opened {
     pad: *mut SDL_Gamepad,
     id: SDL_JoystickID,
+    /// From 1 on, and as long as it is plugged in: the lowest that was free.
+    number: u8,
     now: PadState,
     /// Buttons that went down since the last reading, however short.
     pressed: u32,
@@ -103,6 +107,17 @@ impl Pads {
         }
     }
 
+    /// The same for each by itself.
+    pub fn plugged(&self, is_active: bool) -> Plugged {
+        let state = |pad: &Opened| if is_active { PadState { buttons: pad.now.buttons | pad.pressed, ..pad.now } } else { PadState::default() };
+        Plugged { keyboard: if is_active { self.keyboard.or(self.pressed) } else { Held::default() }, pads: self.open.iter().map(|pad| (pad.number, state(pad))).collect() }
+    }
+
+    /// From now on this one is the one in the hands, if it is there.
+    pub fn hand_over(&mut self, holder: Holder) {
+        self.in_hand = self.open.iter().find(|pad| holder == Holder::Pad(pad.number)).map(|pad| pad.id);
+    }
+
     /// What is written on the pad, and whether it has the small button in the middle on the left. `None` without a pad: then the keys are
     /// shown.
     pub fn kind(&self) -> Option<(Pad, bool)> {
@@ -158,7 +173,8 @@ impl Pads {
             let pad = unsafe { SDL_OpenGamepad(id) };
             if !pad.is_null() {
                 // How it lies there is nothing anybody has done with it.
-                self.open.push(Opened { pad, id, now: state(pad), pressed: 0 });
+                let number = (1..=u8::MAX).find(|&number| self.open.iter().all(|pad| pad.number != number)).unwrap_or(u8::MAX);
+                self.open.push(Opened { pad, id, number, now: state(pad), pressed: 0 });
             }
         }
     }

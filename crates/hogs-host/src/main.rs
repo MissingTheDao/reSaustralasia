@@ -14,7 +14,8 @@ use hogs_host::menus::Leads;
 use hogs_host::own::Own;
 use hogs_host::pads::Pads;
 use hogs_host::picture_rate::{Limiter, PictureRate};
-use hogs_host::recording::Replay;
+use hogs_host::play::play_back;
+use hogs_host::recording::{note, Replay, Stop};
 use hogs_host::script::Script;
 use hogs_host::shape::Shape;
 use hogs_host::show::{Course, Looks, Player, Show};
@@ -45,7 +46,8 @@ const USAGE: &str = "usage: resaustralasia [<folder made by hogs-import>] [optio
                          with --replay: no window, only these pictures as files
   --script <folder> <text>
                          a pad of its own is pressed as the text says (for tests)
-  --check                only read everything";
+  --check                only read everything; with --replay: play that battle through without a window
+                         and say how it ends";
 
 #[derive(Default)]
 struct Options {
@@ -171,6 +173,12 @@ fn run(options: &Options) -> Result<(), String> {
     if options.checks {
         let (maps, objects) = check_maps(&data.join("maps"))?;
         println!("{maps} maps with {objects} objects, preset {:?}", settings.preset());
+        if let Some(file) = &options.replay {
+            let recording = std::fs::read(file).map_err(in_file(file))?;
+            let (world, steps, stop) = play_back(&Folder(data), &recording, |_, _| {})?;
+            println!("{}: {steps} steps, {stop:?}, state {:08x}", file.display(), note(&world));
+            return if stop == Stop::End { Ok(()) } else { Err("it has gone another way".into()) };
+        }
         return Ok(());
     }
     if options.data.is_none() {
@@ -221,6 +229,7 @@ fn run(options: &Options) -> Result<(), String> {
         // Until a key or a pad is used.
         has_mouse: true,
         help_place: None,
+        page_of: None,
         is_closed: false,
         dark_since: None,
         sound: None,
@@ -237,7 +246,7 @@ fn run(options: &Options) -> Result<(), String> {
     let end = match &recording {
         Some(recording) => {
             let (beginning, replay) = Replay::read(recording).map_err(|stop| format!("{stop:?}"))?;
-            app.watch(&beginning, Player::Recording(replay)).map(|_| ())
+            app.watch(&beginning, Player::Recording(replay), &mut None).map(|_| ())
         }
         None => loop {
             let leads = if options.has_launcher && options.first.is_none() { app.launcher()? } else { Leads::ToGame };
@@ -270,7 +279,7 @@ fn write_pictures(files: &Folder, recording: &[u8], folder: &Path, steps: &[u32]
     set_redrawn_pictures(settings.get(Setting::Drawings) == "sharp");
     screen.make_coarse(looks.is_coarse);
     println!("{}, {} x {}, nobody sees it", screen.card(), size.0, size.1);
-    let mut show = Show::begin(&mut screen, files, &beginning, Player::Recording(replay), Output::None, looks)?;
+    let mut show = Show::begin(&mut screen, files, &beginning, Player::Recording(replay), None, Output::None, looks)?;
     let last = steps.iter().copied().max().unwrap_or(0);
     for step in 1..=last {
         let (course, _) = show.step(&nobody())?;

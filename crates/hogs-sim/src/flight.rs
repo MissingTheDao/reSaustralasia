@@ -5,6 +5,7 @@ use crate::angles::heading_and_rise;
 use crate::math::whole;
 use crate::mission;
 use crate::thing::Kind;
+use crate::waves::Waves;
 use crate::world::{ThingId, Wish, World};
 
 mod sort {
@@ -101,7 +102,7 @@ fn turn_along(world: &mut World, id: ThingId) {
     if [x, y, z] == [0; 3] || !turns_with_its_way(sort) {
         return;
     }
-    let angle = |up: i32, along: i32| whole((f64::from(up).atan2(f64::from(along)) * STEPS) as f32) as i32;
+    let angle = |up: i32, along: i32| whole((f64::from(up).angle_over(f64::from(along)) * STEPS) as f32) as i32;
     let angles = if x == 0 && z == 0 {
         [0, 0, if y < 0 { 0x800 } else { 0 }]
     } else {

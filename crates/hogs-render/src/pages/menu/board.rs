@@ -8,12 +8,14 @@ use crate::pages::entrance::{PageKind, Part};
 use crate::pages::menu_text::{on_screen, Font};
 use crate::pages::{Brush, Drawing};
 
+use super::players::{draw_owner, Owner};
 use super::{click, corner, direction, words, Sheet, Wanted, ACCEPT, BACK, ESCAPE, WIDER};
 
 /// Numbers of the pictures among those of the menus.
-const PICTURES: [usize; 11] = [0, 122, 123, 124, 125, 126, 127, 128, 121, 206, 207];
+const PICTURES: [usize; 12] = [0, 122, 123, 124, 125, 126, 127, 128, 121, 206, 207, 90];
 
 mod picture {
+    pub const PAD: u16 = 11;
     pub const BOARD: u16 = 1;
     pub const TITLE: u16 = 8;
     /// The arrow that takes a letter away, and the line for a gap.
@@ -93,6 +95,8 @@ impl Field {
 
 pub struct BoardPage {
     pub sheet: Sheet,
+    /// If everybody has a controller of their own and this is about a person's squad.
+    pub owner: Option<Owner>,
     naming: Naming,
     old: Letters,
     /// Nothing before the first key.
@@ -126,7 +130,7 @@ impl BoardPage {
         let field = Field::new(words(texts, ALL), usize::try_from(columns).unwrap_or(1));
         // There is no old word: one without a letter is refused.
         let written = (naming == Naming::Code).then(Vec::new);
-        BoardPage { sheet, naming, old, written, field }
+        BoardPage { sheet, owner: None, naming, old, written, field }
     }
 
     pub fn press(&mut self, pressed: u32) -> Option<Wanted> {
@@ -209,6 +213,7 @@ impl BoardPage {
         self.sheet.page(window, |brush| {
             self.sheet.move_to(brush, Part::Lines);
             self.sheet.write(brush, Font::Large, words(texts, self.naming.title_and_longest().0), TITLE, [0; 2]);
+            draw_owner(&self.sheet, brush, texts, picture::PAD, self.owner, [700, 152, 200], [570.0, 74.0]);
             self.sheet.move_to(brush, Part::Board);
             if self.sheet.has_words() {
                 self.write_name(brush);

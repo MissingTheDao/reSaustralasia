@@ -14,6 +14,7 @@ use crate::pig::{Guard, Pig};
 use crate::random::Random;
 use crate::scenery;
 use crate::thing::{enter_cell, leave_cell, Kind, Thing};
+use crate::waves::Waves;
 use crate::world::{ThingId, World};
 
 /// The players of a battle and what they bring.
@@ -274,7 +275,7 @@ pub fn shape(thing: &mut Thing, sort: u16, sides @ [x, y, z]: [i32; 3]) {
             scenery.ramp = true;
             /// The original's number of steps in a radian, here once more a different one.
             const STEPS: f64 = 651.941_481_732_599_6;
-            let slope = whole((f64::from(y).atan2(f64::from(x)) * STEPS) as f32) as i32;
+            let slope = whole((f64::from(y).angle_over(f64::from(x)) * STEPS) as f32) as i32;
             let length = whole(f64::from(x.wrapping_mul(x).wrapping_add(y.wrapping_mul(y))).sqrt() as f32) as i32;
             // And back with the full factor, not with the short one that is used while the battle runs.
             let slope = (f64::from(slope) * 0.001_533_980_787_841_797) as f32;

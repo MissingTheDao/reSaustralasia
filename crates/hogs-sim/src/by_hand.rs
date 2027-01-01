@@ -9,6 +9,7 @@ use crate::pig::{self, pig_mut};
 use crate::stage::keys;
 use crate::thing::Kind;
 use crate::use_weapon::turn;
+use crate::waves::Waves;
 use crate::world::{ThingId, World};
 
 /// All keys that steer.
@@ -153,8 +154,8 @@ fn sway(drawn: i32, wave: Wave) -> i32 {
     const TWICE_PI: f64 = 6.283_185_4;
     let drawn = f64::from(drawn & 0xfff);
     let height = match wave {
-        Wave::Sine => f64::from((2.0 * drawn * STEPS) as f32).sin(),
-        Wave::Cosine => f64::from((drawn / 4096.0 * TWICE_PI) as f32).cos(),
+        Wave::Sine => f64::from((2.0 * drawn * STEPS) as f32).sine(),
+        Wave::Cosine => f64::from((drawn / 4096.0 * TWICE_PI) as f32).cosine(),
     };
     whole((height * 4096.0) as f32) as i32
 }

@@ -8,6 +8,7 @@ use crate::math::{short, whole, Vector};
 use crate::pig::{pig_mut, Pig};
 use crate::thing::{set_moving, Kind};
 use crate::vehicle::{building_mut, vehicle_mut, Gun, Motor};
+use crate::waves::Waves;
 use crate::world::{ThingId, View, Wish, World};
 
 /// How long they are, by the gun's sort.
@@ -39,7 +40,7 @@ pub fn gun_direction(world: &World, shell: ThingId) -> Option<[i32; 2]> {
     let gun = turret(world, shell)?;
     let along = world.thing(gun).body.rotation * Vector::new(4096.0, 0.0, 0.0);
     let [x, y, z] = [along.x, along.y, along.z].map(|v| whole(v) as i32);
-    let angle = |a: i32, b: f32| (f64::from(a).atan2(f64::from(b)) * FINE_STEPS) as f32;
+    let angle = |a: i32, b: f32| (f64::from(a).angle_over(f64::from(b)) * FINE_STEPS) as f32;
     let heading = QUARTER - (whole(angle(x, z as f32)) as i32 & 0xfff) & 0xfff;
     let flat = f64::from(x * x + z * z).sqrt() as f32;
     Some([short(angle(y, flat)).into(), heading])
@@ -97,9 +98,7 @@ pub fn turn_building(world: &mut World, id: ThingId, by: i32) {
     let mut body = world.thing(id).body.clone();
     let found = Search { world, me: id, is_burst: false, before: None, lifts: false }.all(&mut body);
     world.thing_mut(id).body.place = body.place;
-    if let Some(surface) = found.surface {
-        world.underfoot = surface;
-    }
+    world.remember(&found);
     let mut is_stopped = false;
     for other in found.meetings.iter().filter_map(|meeting| meeting.with) {
         match world.thing(other).kind {

@@ -46,7 +46,7 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "bink1"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "bit-set"
@@ -337,11 +337,11 @@ dependencies = [
 
 [[package]]
 name = "hogs-formats"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "hogs-host"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bink1",
  "hogs-formats",
@@ -355,11 +355,11 @@ dependencies = [
 
 [[package]]
 name = "hogs-importer"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "hogs-render"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hogs-formats",
  "hogs-sim",
@@ -368,18 +368,18 @@ dependencies = [
 
 [[package]]
 name = "hogs-settings"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "hogs-sim"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hogs-formats",
 ]
 
 [[package]]
 name = "hogs-sound"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "hogs-formats",
  "hogs-sim",

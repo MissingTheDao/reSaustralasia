@@ -19,6 +19,7 @@ use crate::throws::{heal_up_to, needs};
 use crate::thing::{set_moving, set_resting, Kind};
 use crate::use_weapon::{begin_use, go_on, wait_for_movement};
 use crate::vehicle;
+use crate::waves::Waves;
 use crate::weapons;
 use crate::world::{ThingId, View, Wish, World};
 
@@ -356,7 +357,7 @@ pub(crate) fn slide(world: &mut World, id: ThingId) {
     const HOP: i32 = 950;
     let [x, _, z] = world.thing(id).place();
     let out = slope(&world.ground, x, z);
-    let angle = (f64::from(-out.z).atan2(f64::from(out.x)) * STEPS) as f32;
+    let angle = (f64::from(-out.z).angle_over(f64::from(out.x)) * STEPS) as f32;
     let heading = -(whole(angle) as i32) & 0xfff;
     let thing = world.thing_mut(id);
     thing.throw(SPEED, 0, heading);

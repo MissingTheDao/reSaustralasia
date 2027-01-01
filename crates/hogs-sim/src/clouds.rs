@@ -8,6 +8,7 @@ use crate::effects;
 use crate::faults::Fault;
 use crate::math::{whole, Vector};
 use crate::thing::{enter_cell, Effect, Kind, Thing};
+use crate::waves::Waves;
 use crate::world::{ThingId, World};
 use std::collections::BTreeMap;
 use Part::{Puffs, Ring, Smoke, Sparks, Trails};
@@ -529,7 +530,7 @@ fn wave(angle: i32) -> [i32; 2] {
     const WHOLE: f64 = 4096.0;
     const TURN: f64 = std::f32::consts::TAU as f64;
     const STEP: f64 = 0.000_766_990_405_273_437_5;
-    [(f64::from(angle) / WHOLE * TURN).cos(), (f64::from(angle * 2) * STEP).sin()].map(|part| (part * WHOLE) as i32)
+    [(f64::from(angle) / WHOLE * TURN).cosine(), (f64::from(angle * 2) * STEP).sine()].map(|part| (part * WHOLE) as i32)
 }
 
 /// The same with 256 for a whole, for an angle of which 1608 are half a turn.

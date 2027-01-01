@@ -16,10 +16,11 @@ use crate::pages::stand::{Company, Shown, Spot, Stand};
 use crate::pages::{Brush, Drawing, Order};
 
 use hogs_sim::stage::keys;
+use super::players::{draw_owner, Owner};
 use super::{around, click, direction, in_turn, passes, wider, words, Click, Pointer, Sheet, TextBox, Wanted, ACCEPT, BACK, BACKGROUND, ESCAPE, GLOW, LIGHT};
 
 /// Numbers of the pictures among those of the menus.
-const PICTURES: [usize; 67] = [
+const PICTURES: [usize; 68] = [
     0, 119, 99, 129, 187, // background, profile, buttons, submenu, behind a face
     92, 93, 94, // lamp
     100, 101, 102, 103, 104, 105, // pointer
@@ -33,6 +34,7 @@ const PICTURES: [usize; 67] = [
     106, 107, 108, 109, 110, 111, // title turning over
     120, // barrel
     113, 114, 115, 116, 117, 118, 112, // board unfolding
+    90, // a pad
 ];
 
 /// The deeds have numbers from here on, for a mouse.
@@ -60,6 +62,7 @@ mod picture {
     pub const TITLE: u16 = 53;
     pub const BARREL: u16 = 59;
     pub const BOARD: u16 = 60;
+    pub const PAD: u16 = 67;
 }
 
 const BUTTONS: usize = 4;
@@ -74,6 +77,8 @@ const SWAPS: Click = (11, 100);
 
 pub struct PartySquadPage<'a> {
     pub sheet: Sheet,
+    /// If everybody has a controller of their own and this squad is a person's.
+    pub owner: Option<Owner>,
     several: &'a mut Several,
     player: usize,
     /// First the buttons, then the pigs.
@@ -96,7 +101,7 @@ impl<'a> PartySquadPage<'a> {
     pub fn load(files: &dyn Files, several: &'a mut Several, player: usize, company: &'a Company, mut random: Random) -> Result<PartySquadPage<'a>, String> {
         several.prepare(player, &mut random);
         let sheet = Sheet::load(files, &PICTURES, PageKind::Squad)?;
-        Ok(PartySquadPage { sheet, several, player, cursor: NEXT, pointer: Pointer::default(), swaps: None, deeds: None, stand: Stand::new(Spot::Squad), company, random })
+        Ok(PartySquadPage { sheet, owner: None, several, player, cursor: NEXT, pointer: Pointer::default(), swaps: None, deeds: None, stand: Stand::new(Spot::Squad), company, random })
     }
 
     /// To give names while the page is away.
@@ -304,6 +309,8 @@ impl<'a> PartySquadPage<'a> {
             self.draw_pointer(brush);
         }
         sheet.move_to(brush, Part::Title);
+        // Under the plate with the name.
+        draw_owner(sheet, brush, texts, picture::PAD, self.owner, [374, 152, 200], [362.0, 74.0]);
         sheet.write_title(brush, Font::Large, letters(&self.squad().name, texts), TITLE, [0; 2]);
         if sheet.has_words() {
             self.write_words(brush, texts);

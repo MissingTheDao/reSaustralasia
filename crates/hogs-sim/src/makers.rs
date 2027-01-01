@@ -309,9 +309,7 @@ fn stands_somebody(world: &mut World, id: ThingId, place: [i16; 3]) -> bool {
 fn touched(world: &mut World, id: ThingId, mut body: Body) -> Found {
     let found = Search { world, me: id, is_burst: false, before: None, lifts: false }.all(&mut body);
     world.thing_mut(id).body.place = body.place;
-    if let Some(surface) = found.surface {
-        world.underfoot = surface;
-    }
+    world.remember(&found);
     found
 }
 
