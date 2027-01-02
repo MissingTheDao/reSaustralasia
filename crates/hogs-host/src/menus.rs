@@ -61,9 +61,14 @@ pub(crate) trait Page {
     fn belongs_to(&mut self, _: Option<Owner>) {}
     /// Its name for the journal.
     fn name(&self) -> &'static str {
-        std::any::type_name::<Self>().rsplit("::").next().unwrap_or_default()
+        let name = std::any::type_name::<Self>();
+        name.split('<').next().unwrap_or_default().rsplit("::").next().unwrap_or_default()
     }
     fn draw_between(&self, _: &Card, _: &mut Drawer, _: (u32, u32)) {}
+    /// Something to be told over it, until the next key.
+    fn notice(&self) -> Vec<Letters> {
+        Vec::new()
+    }
 }
 
 macro_rules! plain_page {
@@ -349,7 +354,7 @@ impl App<'_> {
                 true => page.touch(touch),
                 false => None,
             };
-            let stays = matches!(wanted, Some(Wanted::Sound(_) | Wanted::Assign(_) | Wanted::Set { .. } | Wanted::Style));
+            let stays = matches!(wanted, Some(Wanted::Sound(_) | Wanted::Assign(_) | Wanted::Set { .. } | Wanted::Style | Wanted::Pick { .. }));
             if wanted.is_some() && !stays {
                 page.leave();
                 leaves_with = wanted.clone();
@@ -369,6 +374,12 @@ impl App<'_> {
             }
             let (gpu, renderer) = screen.parts();
             canvas.draw_with(gpu, renderer, &drawing, size, |gpu, renderer| page.draw_between(gpu, renderer, size));
+            let told = page.notice();
+            if !told.is_empty() {
+                screen.begin_overlay();
+                let (gpu, renderer) = screen.parts();
+                hud.draw_choice(gpu, renderer, &told, 0, size);
+            }
             if let Some(notice) = touch.notice {
                 screen.begin_overlay();
                 let (gpu, renderer) = screen.parts();
@@ -537,9 +548,7 @@ impl App<'_> {
     /// The nation, then the name. The inner nothing: the player went back to the menu.
     fn new_squad(&mut self, hud: &Hud, random: &mut Random) -> Result<Option<Option<War>>, String> {
         let nations: Vec<usize> = (0..NATIONS).map(|nation| in_battle(nation) as usize).collect();
-        let has_lamps = self.looks().has_lamps;
-        let (gpu, renderer) = self.screen.parts();
-        let company = Company::load(gpu, renderer, self.files, &nations, None, has_lamps)?;
+        let company = self.company_of(&nations, None)?;
         let war = self.new_squad_of(&company, hud, random);
         company.close(self.screen.parts().1);
         war
@@ -572,7 +581,7 @@ impl App<'_> {
         let old = match naming {
             Naming::Squad => war.squad_name(),
             Naming::Pig => &war.members()[pig].name,
-            Naming::Code => return Err("a squad has no such word".into()),
+            Naming::Code | Naming::Address => return Err("a squad has no such word".into()),
         };
         let old = old.letters(of_menus);
         let wanted = unless_closed!(self.letters(naming, old, hud));
@@ -580,7 +589,7 @@ impl App<'_> {
             match naming {
                 Naming::Squad => war.rename_squad(name.clone()),
                 Naming::Pig => war.rename(pig, name.clone()),
-                Naming::Code => {}
+                Naming::Code | Naming::Address => {}
             }
             war.heed_name(&Secrets::read(of_menus), of_menus, random);
         }

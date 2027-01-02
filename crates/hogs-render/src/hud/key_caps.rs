@@ -50,9 +50,39 @@ pub fn without(image: &Image, caps: &[Cap]) -> Image {
     out
 }
 
+/// Takes a key and the words behind it from their plate.
+pub fn empty_plate(image: &mut Image, [left, top, right, bottom]: Cap) {
+    /// See [`without`].
+    const BESIDE: usize = 3;
+    /// Colours of a plate that differ by no more are the same.
+    const ALIKE: u8 = 8;
+    let width = image.size[0];
+    // Words can stand a little higher and lower than the key.
+    for y in top.saturating_sub(2)..(bottom + 2).min(image.size[1]) {
+        let row = &mut image.pixels[y * width..][..width];
+        let plate = row[(right + BESIDE).min(width - 1)];
+        let is_plate = |pixel: &[u8; 4]| pixel.iter().zip(plate).all(|(a, b)| a.abs_diff(b) <= ALIKE);
+        if let Some(last) = row.iter().rposition(is_plate).filter(|&last| last > right) {
+            row[left..=last].fill(plate);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plate_gets_empty() {
+        const PLATE: [u8; 4] = [40, 60, 90, 255];
+        const WHITE: [u8; 4] = [255; 4];
+        const FRAME: [u8; 4] = [150, 90, 10, 255];
+        let row: Vec<[u8; 4]> = (0..100).map(|x| match x { 0..10 | 90.. => FRAME, 20..50 | 60..80 => WHITE, _ => PLATE }).collect();
+        let mut image = Image { size: [100, 20], pixels: row.repeat(20) };
+        empty_plate(&mut image, [20, 5, 50, 15]);
+        let clean = |y: usize| (0..100).all(|x| image.pixels[y * 100 + x] == if (10..90).contains(&x) { PLATE } else { FRAME });
+        assert!(clean(5) && clean(14) && clean(3) && !clean(1));
+    }
 
     #[test]
     fn a_key_is_found_and_goes() {

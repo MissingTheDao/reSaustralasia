@@ -78,6 +78,8 @@ pub struct Plain {
     pub choice: Letters,
     /// How one takes a place.
     pub take: Letters,
+    /// What the line for the network is for. The shipped game has that line and refuses it.
+    pub network: Option<Letters>,
 }
 
 /// With what somebody plays: a pad or the keyboard's four keys with arrows, and its number. Nothing yet: a dim pad. `pad`: its picture among those of the page. The pad
@@ -281,6 +283,10 @@ impl PlayersPage {
     }
 
     fn accept(&mut self) -> Option<Wanted> {
+        if self.line == self.network() && self.plain.as_ref().is_some_and(|plain| plain.network.is_some()) {
+            self.sheet.hear(click::ACCEPTED);
+            return Some(Wanted::Network);
+        }
         let is_place = self.line < PLACES || self.is_own(self.line);
         if is_place {
             self.change(1);
@@ -329,7 +335,8 @@ impl PlayersPage {
     fn write_lines(&self, brush: &mut Brush, texts: &Texts) {
         let mut counted = [0; 2];
         for line in 0..=self.network() {
-            let is_dark = if line < self.ready() { self.line == self.network() } else { !self.can_begin() };
+            let has_network = line == self.network() && self.plain.as_ref().is_some_and(|plain| plain.network.is_some());
+            let is_dark = if line < self.ready() { self.line == self.network() } else { !self.can_begin() && !has_network };
             let font = match () {
                 _ if is_dark => Font::Dark,
                 _ if line == self.line && !self.sheet.entrance.is_leaving() => Font::Bright,
@@ -365,6 +372,7 @@ impl PlayersPage {
         let kinds = [Place::Person, Place::Computer, Place::Nobody].map(|place| words(texts, NAMES + place as i32));
         let hint = match () {
             _ if self.line == OWN => plain.choice.clone(),
+            _ if self.line == self.network() && plain.network.is_some() => plain.network.clone().unwrap_or_default(),
             _ if self.has_own && !self.can_begin() => plain.take.clone(),
             _ => [plain.turn.clone(), kinds.join(&b", "[..])].join(&b' '),
         };
@@ -457,7 +465,7 @@ mod tests {
 
     fn plain() -> Plain {
         let word = |word: &[u8]| word.to_vec();
-        Plain { turn: word(b"LEFT OR RIGHT:"), ways: [word(b"ONE CONTROLLER"), word(b"OWN CONTROLLERS")], choice: word(b"CHOOSE"), take: word(b"PRESS") }
+        Plain { network: None, turn: word(b"LEFT OR RIGHT:"), ways: [word(b"ONE CONTROLLER"), word(b"OWN CONTROLLERS")], choice: word(b"CHOOSE"), take: word(b"PRESS") }
     }
 
     #[test]

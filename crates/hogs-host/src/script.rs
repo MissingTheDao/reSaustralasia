@@ -8,6 +8,7 @@
 //! `key=40` is a key of the keyboard by its number in SDL, pressed once.
 //! `mouse=x,y`, `click=x,y`, `right=x,y` and `wheel=1` are the mouse, in pixels of the window. `drop=path` drops a file onto the window (only the question for the game takes it). `won` and `lost` end the battle that is going on, `fallen=3` lets
 //! so many of the first player's pigs be lost before. `full` is Alt and Enter, `away` puts the window away, `back` brings it back.
+//! `thinks`: from then on the battle that is going on is played for whoever sits here, by what the game's own computer player would press.
 //! `dark=gone,3`: for so many seconds as if no picture could be shown; the names are those of `Loss::ALL`.
 
 use crate::journal;
@@ -78,6 +79,8 @@ enum Act {
     /// The battle ends at once, won or not, to see what comes then.
     End { won: bool },
     Fallen(usize),
+    /// From now on the game's own computer player thinks for whoever sits here.
+    Thinks,
     Outside(Outside),
 }
 
@@ -114,6 +117,7 @@ pub struct Script {
     folder: PathBuf,
     end: Option<bool>,
     fallen: usize,
+    thinks: bool,
     outside: Vec<Outside>,
     key: Option<u16>,
     dropped: Option<PathBuf>,
@@ -168,6 +172,7 @@ fn read_acts(text: &str) -> Option<Vec<Timed>> {
             }
             Some(_) => return None,
             None if act == "won" || act == "lost" => acts.push((time, Act::End { won: act == "won" })),
+            None if act == "thinks" => acts.push((time, Act::Thinks)),
             None if act == "full" => acts.push((time, Act::Outside(Outside::Full))),
             None if act == "away" => acts.push((time, Act::Outside(Outside::Away))),
             None if act == "gone" || act == "there" => acts.push((time, Act::Plug(pad, act == "there"))),
@@ -192,7 +197,7 @@ impl Script {
         };
         let count = acts.iter().chain(on_pages.iter().flat_map(|page| &page.acts)).map(named).max().unwrap_or(1);
         let pads = (0..count).map(|_| Made::plug_in()).collect::<Result<_, _>>()?;
-        Ok(Script { acts: acts.into_iter().peekable(), on_pages, pages: 0, soon: Default::default(), start: Instant::now(), folder: folder.to_path_buf(), end: None, fallen: 0, outside: Vec::new(), key: None, dropped: None, mouse: Mouse::default(), pads })
+        Ok(Script { acts: acts.into_iter().peekable(), on_pages, pages: 0, soon: Default::default(), start: Instant::now(), folder: folder.to_path_buf(), end: None, fallen: 0, thinks: false, outside: Vec::new(), key: None, dropped: None, mouse: Mouse::default(), pads })
     }
 
     /// Whether the battle is to end now, and whether it is won then.
@@ -203,6 +208,10 @@ impl Script {
     /// How many of the first player's pigs are to be lost now.
     pub fn take_fallen(&mut self) -> usize {
         std::mem::take(&mut self.fallen)
+    }
+
+    pub fn take_thinks(&mut self) -> bool {
+        std::mem::take(&mut self.thinks)
     }
 
     /// Does what is due to the window.
@@ -278,6 +287,7 @@ impl Script {
                     Act::Wheel(steps) => self.mouse.wheel += steps,
                     Act::Drop(path) => self.dropped = Some(path),
                     Act::Fallen(count) => self.fallen = count,
+                    Act::Thinks => self.thinks = true,
                     Act::Outside(what) => self.outside.push(what),
                     Act::End { won } => self.end = Some(won),
                     Act::Shot(name) => return Some(self.folder.join(format!("{name}.ppm"))),

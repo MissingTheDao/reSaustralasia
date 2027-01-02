@@ -1,6 +1,7 @@
 //! The campaign: the page of the squad, the map, a battle, how it went, the newspaper, and the page of the squad again.
 
 use std::io::Write;
+use std::time::Instant;
 use std::path::Path;
 
 use hogs_render::hud::Hud;
@@ -100,6 +101,7 @@ impl App<'_> {
                 std::mem::replace(company, other).pigs.close(self.screen.parts().1);
             }
             let leaves_by = if std::mem::take(&mut comes_from_files) { About::LeavingAtOnce } else { About::Leaving };
+            self.paint_ahead(&war.choice(0));
             match unless_closed!(self.squad(&mut war, place, hud, company, random)) {
                 Asked::Begin => {}
                 Asked::Save => {
@@ -140,6 +142,8 @@ impl App<'_> {
             // Whoever comes back finds the first pig chosen, for its promotion.
             place = Place::Pig(0);
             war.begin(random);
+            // Without the camp it is another battle than it was on the page of the squad.
+            self.paint_ahead(&war.choice(0));
             if war.place() != 0 {
                 unless_closed!(self.map(&war, hud, company, random));
             } else {
@@ -308,9 +312,19 @@ impl App<'_> {
 
     /// `fought`: see [`Company::load`].
     fn company(&mut self, nation: usize, fought: Option<i32>) -> Result<Troop, String> {
-        let has_lamps = self.looks().has_lamps;
+        Ok(Troop { nation, pigs: self.company_of(&[nation], fought)? })
+    }
+
+    /// The pigs of these nations for the pages. Finer ones come as soon as they are dressed.
+    pub(crate) fn company_of(&mut self, nations: &[usize], fought: Option<i32>) -> Result<Company, String> {
+        let (looks, began) = (self.looks(), Instant::now());
         let (gpu, renderer) = self.screen.parts();
-        Ok(Troop { nation, pigs: Company::load(gpu, renderer, self.files, &[nation], fought, has_lamps)? })
+        let (company, order) = Company::load(gpu, renderer, self.files, nations, fought, (looks.has_lamps, looks.pigs))?;
+        journal::note(&format!("pigs for the pages in {:.1} s{}", began.elapsed().as_secs_f64(), if order.is_some() { ", better ones will follow" } else { "" }));
+        if let Some(order) = order {
+            self.brush.dress(order);
+        }
+        Ok(company)
     }
 
     /// The pig runs from the still picture into a new one, which `new` draws.

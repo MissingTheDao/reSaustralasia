@@ -4,7 +4,11 @@
 //! sea, a flat sheet far below that sways and drifts. The light in the map's file is not used: the original works it out from the
 //! slopes.
 
-use hogs_formats::texture::read_ground_textures;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+use hogs_formats::texture::{read_ground_textures, Texture};
 use hogs_formats::Files;
 use hogs_sim::ground::{Ground, SIDE, TILE};
 use hogs_sim::water::Water;
@@ -14,10 +18,12 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 use super::eye::{Eye, Window, SCREEN};
+use super::exchange::Exchange;
+use super::fine::{Fine, Fineness, Ongoing, Source, Wanted, Way};
 use super::land::{solid, DARK, LIGHT};
-use super::near::{self, Way};
+use super::near;
 use super::lamps::Lamps;
-use super::textures::{read_texture, Holes, Points, Sheet, Wash};
+use super::textures::{in_bytes_of, read_texture, Holes, Points, Sheet, Wash};
 
 /// A corner of something flat: where it is, its colour, and the point of its picture.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,7 +125,7 @@ fn lit(way: [f32; 3]) -> [u8; 4] {
 
 /// Which corner of the picture lies at which corner of the tile. Both go round from the one with the smallest `x` and the largest
 /// `z`, where the untouched picture has its upper left corner.
-fn turned(turn: u8) -> [usize; 4] {
+pub(super) fn turned(turn: u8) -> [usize; 4] {
     const MIRRORED: u8 = 1;
     let mut corners = [0, 1, 2, 3];
     if turn & MIRRORED != 0 {
@@ -180,7 +186,11 @@ pub struct Land {
     sheet: Sheet,
     holes: Vec<Holes>,
     /// What every tile shows.
-    pictures: Vec<(usize, u8)>,
+    pictures: Vec<Way>,
+    /// With finer pictures, which are made for every way they lie.
+    fine: Option<Fine>,
+    /// As long as not all of them are painted.
+    exchange: Option<Exchange>,
     blocks: near::Blocks,
     buffer: BufferId,
     layout: LayoutId,
@@ -192,36 +202,111 @@ const SEAS: usize = 2;
 /// The one the sheet below the ground shows.
 const SEA: usize = 1;
 
+/// The pictures of a map's ground as they are in the files, between those of the sea and the sign for a mine.
+pub fn read_pictures(files: &dyn Files, map: &str) -> Result<Vec<Texture>, String> {
+    let name = format!("maps/{map}.ptg");
+    let own = read_ground_textures(&files.read(&name)?).map_err(|e| format!("{name}: {e}"))?;
+    let mut textures = vec![read_texture(files, "language/tims/wat01.tim")?, read_texture(files, "language/tims/wat02.tim")?];
+    textures.extend(own);
+    textures.push(read_texture(files, "language/tims/mine.tim")?);
+    Ok(textures)
+}
+
+/// What every tile shows, and how it lies.
+pub fn ways(ground: &Ground) -> Vec<Way> {
+    ground.tiles.iter().take(TILES * TILES).map(|tile| picture_of(tile.picture)).collect()
+}
+
+/// What is to be made finer on this ground. `dyed`: the same pictures in the colours of the mission.
+fn with_wanted<T>(textures: &[Texture], dyed: &[Texture], ground: &Ground, map: &str, fineness: Fineness, make: impl FnOnce(&Wanted) -> T) -> T {
+    /// Nothing grows on metal, on wood, on what is built (walls, paving and planks), on ice and on slime.
+    const BARE: [u8; 5] = [2, 3, 5, 8, 11];
+    let source = |(plain, dyed): (&Texture, &Texture)| Source { points: Points::of_ground(dyed), plain: in_bytes_of(plain), is_hole: Holes::of(dyed) == Holes::All };
+    let sources: Vec<Source> = textures.iter().zip(dyed).map(source).collect();
+    let is_bare: Vec<bool> = ground.tiles.iter().take(TILES * TILES).map(|tile| BARE.contains(&tile.kind)).collect();
+    make(&Wanted { sources: &sources, tiles: &ways(ground), wide: TILES, is_bare: &is_bare, seas: SEAS, fineness, map, turned })
+}
+
+/// All that this ground shows four times as fine, as it is to be in the end.
+pub fn finer(textures: &[Texture], dyed: &[Texture], ground: &Ground, map: &str, fineness: Fineness) -> Fine {
+    with_wanted(textures, dyed, ground, map, fineness, Fine::new)
+}
+
+/// The ground that is being painted for a battle that has not begun, by the sum of all it is made from.
+static AHEAD: Mutex<Option<(u64, Ongoing)>> = Mutex::new(None);
+
+fn sum(textures: &[Texture], dyed: &[Texture], ground: &Ground, map: &str, fineness: Fineness) -> u64 {
+    let mut sum = DefaultHasher::new();
+    (map, fineness == Fineness::Painted).hash(&mut sum);
+    dyed.iter().chain(textures).for_each(|texture| (texture.width, &texture.pixels, &texture.colours).hash(&mut sum));
+    ground.tiles.iter().for_each(|tile| (tile.picture, tile.kind).hash(&mut sum));
+    sum.finish()
+}
+
+fn pictures_of(files: &dyn Files, map: &str, wash: &Wash) -> Result<[Vec<Texture>; 2], String> {
+    let textures = read_pictures(files, map)?;
+    let mut dyed = textures.clone();
+    dyed.iter_mut().for_each(|texture| wash.on_ground(texture));
+    Ok([textures, dyed])
+}
+
+/// Begins with the finer ground of a map that will be needed soon, and with no other any more.
+pub fn prepare(files: &dyn Files, map: &str, ground: &Ground, wash: &Wash, fineness: Fineness, stops: &AtomicBool) {
+    let Ok([textures, dyed]) = pictures_of(files, map, wash) else { return };
+    let key = sum(&textures, &dyed, ground, map, fineness);
+    let mut ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner);
+    // Whoever was told to stop while waiting for the lock leaves the one of the next battle alone.
+    if !stops.load(Ordering::Relaxed) && ahead.as_ref().is_none_or(|(its, _)| *its != key) {
+        *ahead = None;
+        *ahead = Some((key, with_wanted(&textures, &dyed, ground, map, fineness, Ongoing::begin)));
+    }
+}
+
+/// That ground as far as it is done. If nobody has begun with it, it begins now.
+pub fn ongoing(textures: &[Texture], dyed: &[Texture], ground: &Ground, map: &str, fineness: Fineness) -> Ongoing {
+    let key = sum(textures, dyed, ground, map, fineness);
+    // Nobody else begins with one meanwhile.
+    let mut ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner);
+    ahead.take_if(|(its, _)| *its == key).map_or_else(|| with_wanted(textures, dyed, ground, map, fineness, Ongoing::begin), |(_, ongoing)| ongoing)
+}
+
 impl Land {
-    pub fn load(gpu: &Gpu, renderer: &mut Renderer, layout: LayoutId, files: &dyn Files, map: &str, world: &World, (wash, lamps): (&Wash, Option<&Lamps>)) -> Result<Land, String> {
-        let name = format!("maps/{map}.ptg");
-        let own = read_ground_textures(&files.read(&name)?).map_err(|e| format!("{name}: {e}"))?;
-        let mut textures = vec![read_texture(files, "language/tims/wat01.tim")?, read_texture(files, "language/tims/wat02.tim")?];
-        textures.extend(own);
-        textures.push(read_texture(files, "language/tims/mine.tim")?);
-        textures.iter_mut().for_each(|texture| wash.on_ground(texture));
-        let holes: Vec<Holes> = textures.iter().map(Holes::of).collect();
-        let sheet = Sheet::new(gpu, renderer, &textures.iter().map(Points::of_ground).collect::<Vec<_>>())?;
+    pub fn load(gpu: &Gpu, renderer: &mut Renderer, layout: LayoutId, files: &dyn Files, map: &str, world: &World, (wash, lamps, fineness): (&Wash, Option<&Lamps>, Option<Fineness>)) -> Result<Land, String> {
+        let [textures, dyed] = pictures_of(files, map, wash)?;
+        let holes: Vec<Holes> = dyed.iter().map(Holes::of).collect();
+        let pictures = ways(&world.ground);
+        let has_sea = pictures.iter().any(|&(picture, _)| holes.get(picture).is_some_and(|&holes| holes != Holes::None));
+        let mut exchange = None;
+        let (sheet, holes, pictures, fine) = if let Some(fineness) = fineness {
+            let ongoing = ongoing(&textures, &dyed, &world.ground, map, fineness);
+            let (mut fine, is_painted) = ongoing.sheet();
+            let sheet = Sheet::of_fine(gpu, renderer, &fine)?;
+            // They lie on the graphics card now.
+            fine.levels.clear();
+            if is_painted.contains(&false) {
+                exchange = Some(Exchange::new(ongoing, sheet.texture, is_painted));
+            }
+            let holes = fine.plain().into_iter().map(|picture| holes[picture]).collect();
+            (sheet, holes, pictures.iter().enumerate().map(|(at, &way)| in_fine(&fine, at, way)).collect(), Some(fine))
+        } else {
+            (Sheet::new(gpu, renderer, &dyed.iter().map(Points::of_ground).collect::<Vec<_>>())?, holes, pictures, None)
+        };
 
         let mut heights = Heights::of(&world.ground);
         if let Some(lamps) = lamps {
             heights.light_by(lamps);
         }
-        let pictures: Vec<_> = world.ground.tiles.iter().take(TILES * TILES).map(|tile| picture_of(tile.picture)).collect();
         let mut corners = VertexWriter::new();
         for (at, &picture) in pictures.iter().enumerate() {
             let quad = tile(&heights, &sheet, &holes, at, picture);
             write_quad(&mut corners, &quad);
         }
-        let has_sea = world.ground.tiles.iter().any(|tile| {
-            holes.get(picture_of(tile.picture).0).is_some_and(|&holes| holes != Holes::None)
-        });
         /// Slime in place of water.
         const SLIME: u8 = 11;
         let is_slime = world.ground.tiles.iter().any(|tile| tile.kind == SLIME);
         let sea = has_sea.then(|| Sea { height: heights.lowest(), is_slime });
         let buffer = renderer.create_vertex_buffer(gpu, &corners.bytes);
-        Ok(Land { shape: Shape::of(world), heights, sheet, holes, pictures, blocks: near::Blocks::load(files)?, buffer, layout, sea })
+        Ok(Land { shape: Shape::of(world), heights, sheet, holes, pictures, fine, exchange, blocks: near::Blocks::load(files)?, buffer, layout, sea })
     }
 
     /// Gives back what lies on the graphics card.
@@ -234,6 +319,41 @@ impl Land {
         &mut self.sheet
     }
 
+    /// Before every picture: what was painted meanwhile comes onto the sheet. `place` and `heading`: those of the eye.
+    pub fn go_on(&mut self, gpu: &Gpu, renderer: &mut Renderer, place: [f32; 3], heading: f32) {
+        let Some(exchange) = &mut self.exchange else { return };
+        let (pictures, count) = (&self.pictures, self.sheet.spots.len());
+        let far = || {
+            let mut far = vec![f32::MAX; count];
+            for (at, &(cell, _)) in pictures.iter().enumerate() {
+                let middle = |number: usize| (number as f32 + 0.5 - TILES as f32 / 2.0) * LENGTH;
+                let [x, z] = [middle(at % TILES) - place[0], middle(TILES - 1 - at / TILES) - place[2]];
+                if let Some(its) = far.get_mut(cell) {
+                    *its = its.min(x * x + z * z);
+                }
+            }
+            far
+        };
+        // If a piece cannot be written, the ground stays as it is.
+        if exchange.go_on(gpu, renderer, heading, far).unwrap_or(true) {
+            self.exchange = None;
+        }
+    }
+
+    /// Waits until all of it is painted.
+    pub fn finish(&mut self, gpu: &Gpu, renderer: &mut Renderer) -> Result<(), String> {
+        self.exchange.take().map_or(Ok(()), |exchange| exchange.finish(gpu, renderer))
+    }
+
+    pub fn is_painted(&self) -> bool {
+        self.exchange.is_none()
+    }
+
+    /// How many pieces are painted, and of how many, unless all are.
+    pub fn painted(&self) -> Option<[usize; 2]> {
+        self.exchange.as_ref().map(Exchange::begun)
+    }
+
     /// Another picture for a tile, or the sign for a mine.
     pub fn show_tile(&mut self, gpu: &Gpu, renderer: &mut Renderer, [column, row]: [u8; 2], picture: Option<u16>) {
         let (column, row) = (usize::from(column), usize::from(row));
@@ -241,7 +361,10 @@ impl Land {
             return;
         }
         let at = (TILES - 1 - row) * TILES + column;
-        let picture = picture.map_or((self.sheet.spots.len() - 1, 0), picture_of);
+        let picture = picture.map_or((self.sheet.spots.len() - 1, 0), |picture| match &self.fine {
+            Some(fine) => in_fine(fine, at, picture_of(picture)),
+            None => picture_of(picture),
+        });
         self.pictures[at] = picture;
         let mut corners = VertexWriter::new();
         write_quad(&mut corners, &tile(&self.heights, &self.sheet, &self.holes, at, picture));
@@ -285,11 +408,11 @@ impl Land {
         let mut at = 0;
         for tiles in ways.chunk_by(|a, b| a == b) {
             match tiles[0] {
-                Way::Usual => draw(self.layout, Vertices::Buffer(self.buffer, 0), Some((at as u32 * 6, tiles.len() as u32 * 6)), &state),
-                Way::Flattened => for at in at..at + tiles.len() {
+                near::Way::Usual => draw(self.layout, Vertices::Buffer(self.buffer, 0), Some((at as u32 * 6, tiles.len() as u32 * 6)), &state),
+                near::Way::Flattened => for at in at..at + tiles.len() {
                     near::write(&mut corners, &eye, &window, &tile(&self.heights, &self.sheet, &self.holes, at, self.pictures[at]));
                 },
-                Way::Hidden => {}
+                near::Way::Hidden => {}
             }
             at += tiles.len();
         }
@@ -312,8 +435,13 @@ pub struct Flattened {
 }
 
 /// Number of a tile's picture on the sheet, and how it lies.
-pub fn picture_of(picture: u16) -> (usize, u8) {
+pub fn picture_of(picture: u16) -> Way {
     (usize::from(picture >> 8) + SEAS, picture as u8)
+}
+
+/// A finer picture already lies as the tile wants it.
+fn in_fine(fine: &Fine, at: usize, way: Way) -> Way {
+    (fine.number_at(at, way).unwrap_or(SEAS), 0)
 }
 
 /// The corners of a tile, from the one with the largest `x` and `z` on. A tile that is all hole has no size.

@@ -1,6 +1,8 @@
 # reSaustralasia
 
-![reSaustralasia: a rocket lands between the palms of an oasis, in 21:9, drawn at 3440x1440](docs/screenshots/palms-21x9.jpg)
+**Status:** playable from start to end, in version 0.4.0.
+
+![reSaustralasia: pigs in the desert by the water, with slabs of stone, painted sand and a sign that warns of mines, in 21:9](docs/screenshots/mine-sign.jpg)
 
 *Six armies, one map, and not a soldier among them who ever turned down seconds.*
 
@@ -14,12 +16,14 @@ changes nothing in it and copies what it needs into a folder of its own. Nothing
 
 ## What's in the trough
 
-![A pig cheers beside a lake: mission accomplished](docs/screenshots/mission-accomplished.jpg)
+![A finer pig from the front, a part of the picture](docs/screenshots/pig-from-the-front.jpg)
 
 - **The whole war:** the training camp and all 25 missions, with squad, promotions, medals, war map, newspaper and films.
-- **Two styles.** **Original** is the PC game as it was shipped, quirks included. **Modern** adds the improvements below, each a setting of its own. [All 27 settings](docs/settings.md).
+- **Two styles.** **Original** is the PC game as it was shipped, quirks included. **Modern** adds the improvements below, each a setting of its own. [All 29 settings](docs/settings.md).
 - **A wide, sharp picture** in the size of your window, with as many frames per second as your screen can show. The game itself keeps its 25 steps per second.
 - **Sharp letters and menus,** drawn along the lines of the original ones. The clock, the weapons and all else that lies over a battle keep the original pixels, without the blur.
+- **Painted ground:** grass with blades, sand with ripples, rock with joints, patchwork that looks sewn. Your PC paints it after the pictures of your own game while you read your orders. If you are quicker than the brush, the battle begins all the same and the ground catches up.
+- **Finer pigs:** rounder bodies, proper buckles and boots, and a tail that curls. Your PC makes them from the pigs of your own game, as fine as it can manage.
 - **The light of the PlayStation version:** pigs have a bright side and a dark side. In looks, that is.
 - **Controllers:** plug one in while you play. Both sticks work, and the texts show the buttons of the one you hold. Pull it out in your turn, and the game pauses. Several players can pass one round, or everybody takes one of their own.
 - **A mouse** in all menus and in the pause.
@@ -27,9 +31,8 @@ changes nothing in it and copies what it needs into a folder of its own. Nothing
 - **Surround** for 5.1 and 7.1: what blows up behind you is meant to be heard behind you. Whether it is, see [Not in the rations yet](#not-in-the-rations-yet).
 - **Enemies that find their way:** in the shipped game, a slip keeps the computer's pigs from ever finding a path round an obstacle. In Modern they find it. You may miss the slip.
 - **Two to four players** on one PC, with the computer filling the empty places.
+- **Two to four PCs in your home network:** open a room under NETWORK on the page for several players, and the others find it there or come in by its address. Every language plays with every other. Not over the internet.
 - **Every battle is written down** and can be watched again.
-
-![A supply crate comes down on a parachute](docs/screenshots/supply-crate.jpg)
 
 ## Kit inspection
 
@@ -81,18 +84,44 @@ On Linux in `~/.local/share/resaustralasia`, on Windows in `%APPDATA%\resaustral
 
 ## Not in the rations yet
 
-- **No play over a network.**
+- **No play over the internet.** Only PCs in the same home network find each other.
 - **Only the game from GOG,** not the CD.
-- **French and Spanish** were tried by script only: nobody has played them, and nobody who speaks these languages has read the words that we added (settings, start panel, messages).
-- **Surround was checked by numbers only.** We know of nobody who has heard it on real 5.1 or 7.1 speakers. If something comes from the wrong side, please tell us; SURROUND under OPTIONS, SETTINGS, SOUND switches it off.
-- **Windows** was tried by script on one small office PC, not by hand.
+- **French and Spanish:** nobody who speaks these languages has read the words that we added (settings, start panel, messages).
+- **Surround** may come from the wrong side: nobody has heard it on real speakers yet. SURROUND under OPTIONS, SETTINGS, SOUND switches it off.
 - **From a slow hard disk,** the picture can still halt for a moment when a line is spoken in the first seconds of a battle. After that, lines and music are read ahead.
-- **Most missions were played by a script only.** People have played the camp and the first missions in German, and the first mission in English.
-
-What was tried, how, and what that does not prove: [docs/tested.md](docs/tested.md).
+- **A secret of the makers** works only by half: you get the reward, but not the choice of any mission that belongs to it.
 
 Something wrong? Please open an issue: <https://github.com/MissingTheDao/reSaustralasia/issues>. The newest file in `logs` helps, and the newest one in `plays` if a battle was strange: with it we can play the battle again step by step. The log names
 folders of your PC, and with them perhaps your name, so look at it first.
+
+## What was tested
+
+Tested with version 0.4.0, 2 January 2027. Where another version stands, it was tested with that one.
+
+| | Result | How |
+|---|---|---|
+| Whole game, start to end | passed | by machine: all 25 missions won by a script, 25 of 25; by a person: the camp and the first missions in German, the first mission in English |
+| Compared with the original | passed | by machine: each game step of all 25 missions and of hundreds of battles by lot; all pictures of the films; menus and battles by screenshots |
+| Linux | passed | by a person: one system (CachyOS), AMD graphics card, real screen; by machine: hidden |
+| Windows | passed | by machine: Windows 11 on one small office PC with built-in Intel graphics, menus and first mission, with a build shortly before this one; the final file under Wine, first start to the first newspaper |
+| Discs and editions | passed | by machine: GOG's English, French, German and Spanish setup programs. Not tried: the CDs, other builds |
+| Languages | passed with known issues | by machine: all four; by a person: German and English. Our own words in French and Spanish were read by nobody who speaks them |
+| Controllers | passed | by a person on Linux: Steam Controller, 8BitDo SF30 Pro over Bluetooth (0.3.0); all others by a virtual pad only |
+| Updating | passed | by machine, on Linux: from 0.3.0; squads and settings |
+| Setup | passed | by machine: GOG's setup programs and folders of an installation |
+| Sound | passed with known issues | by a person: stereo; surround by machine only, nobody has heard it |
+| Speed | passed | by machine: 49 to 66 pictures a second at 1920x1080 in Modern on a small office PC with Intel graphics, the weakest PC measured; over 2,000 on a fast one at 2560x1440 |
+
+**Battles in the home network:** by a person, one whole battle of two players in two windows on one Linux PC; by machine, one between a Linux and a Windows PC, and nearly 140 of three and four players on one PC.
+
+**Not tried by anybody yet:**
+- two PCs in a real home network that find each other by themselves, and a battle between two PCs by hand
+- graphics cards by NVIDIA, Windows 10, a Steam Deck
+- controllers on Windows
+- surround on real speakers
+- most missions by hand
+
+Details: [docs/tested.md](docs/tested.md).
 
 ## Testers wanted
 
@@ -102,8 +131,8 @@ We can only try this on a few computers. If you have an NVIDIA card, Windows 10,
 
 reSaustralasia was written mostly by AI (Anthropic's Claude) under the direction of its maintainer, who sets the goals, plays the builds and decides what ships.
 
-Its functions were written anew in Rust after reading the program of the game. The rules of a battle were then run beside the machine code of that program and compared step by step; menus and pictures were compared by screenshots, or only looked at. No file of the game, and nothing a machine made out of its program, is in this repository. No code of other projects around this
-game was used, and no leaked material.
+Its functions were written anew in Rust after reading the program of the game. The rules of a battle were then run beside the machine code of that program and compared step by step; menus and pictures were compared by screenshots, or only looked at. No file of the game, and nothing a machine made out of its program, is in this repository. Of other projects around this
+game only the method and the measures for the finer ground were taken over, from FrontschweinCore, and no leaked material was used.
 
 What it consists of, how to build it and what the command line can do: [docs/building.md](docs/building.md).
 
@@ -111,6 +140,7 @@ What it consists of, how to build it and what the command line can do: [docs/bui
 
 - **reSaustralasia:** MIT or Apache-2.0, as you like (`LICENSE-MIT`, `LICENSE-APACHE`). That is about this program only.
 - **HogsFix** by Torisutan (MIT): its list of the PC game's faults told us where to look. <https://github.com/Torisutan/HogsFix>
+- **FrontschweinCore** by RatchCore (MIT): the finer ground follows its method. `LICENCE-FRONTSCHWEINCORE.txt`. <https://github.com/ratchcore/FrontschweinCore-Mod>
 - **SDL3** (zlib licence): `LICENCES-SDL3.txt`. **The Rust libraries** inside the program: `LICENCES-OF-LIBRARIES.txt`. Both files are in the downloads.
 - **The AppImage runtime** (MIT), which contains other libraries, is the beginning of the Linux package: `LICENCES-APPIMAGE.txt`, in that download.
 - **Open Sans** and **Noto Sans** (SIL Open Font License 1.1): the letters in the icon and the pictures of `docs/art` are their outlines. `LICENCE-FONTS.txt`.

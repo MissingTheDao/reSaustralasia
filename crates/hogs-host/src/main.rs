@@ -7,9 +7,11 @@
 use hogs_formats::ground::Ground;
 use hogs_formats::objects::read_objects;
 use hogs_formats::Folder;
+use hogs_host::background::{memory, memory_of_card, Brush};
 use hogs_host::app::{looks, nobody, own_folder, since_1970, write_ppm, App, First};
 use hogs_host::first_start::{self, ask_for_game, Before, End};
 use hogs_host::journal;
+use hogs_host::meeting;
 use hogs_host::menus::Leads;
 use hogs_host::own::Own;
 use hogs_host::pads::Pads;
@@ -20,6 +22,7 @@ use hogs_host::script::Script;
 use hogs_host::shape::Shape;
 use hogs_host::show::{Course, Looks, Player, Show};
 use hogs_host::window::{show_trouble, language_of_system, Window};
+use hogs_render::scene::finer_pigs::{that_suits, PigDetail};
 use hogs_render::hud::art::{set_hard_letters, set_redrawn_pictures};
 use hogs_render::hud::text::Texts;
 use hogs_render::Screen;
@@ -27,6 +30,7 @@ use hogs_settings::{Preset, Setting, Settings};
 use hogs_sim::campaign::{is_for_several, Party, CAMPAIGN};
 use hogs_sound::Output;
 use std::fmt::Display;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -38,7 +42,10 @@ const USAGE: &str = "usage: resaustralasia [<folder made by hogs-import>] [optio
   --saves <folder>       where a campaign is kept
   --mission <0 to 25>    a single battle at once: 0 is the training camp, 1 the first mission
   --campaign <0 to 25>   a new campaign from this place on
-  --several <map> <pc..> a battle of two to four at once: p is a person, c the computer, the map by its number
+  --several <map> <pc..> a battle of two to four at once: p is a person, c the computer, the map by its number;
+                         pp1 or pp2: with so many pigs each
+  --host <address:port>  with --several: the first person sits here and the others at another PC of this home, which comes
+  --join <address:port>  to this address (for tests)
   --nation <0 to 5>      of your squad
   --mute
   --replay <file>        watch a battle that was written down
@@ -58,6 +65,9 @@ struct Options {
     plays: Option<PathBuf>,
     saves: Option<PathBuf>,
     first: Option<First>,
+    /// Where another PC comes to, or where this one goes.
+    host: Option<SocketAddr>,
+    join: Option<SocketAddr>,
     nation: usize,
     is_mute: bool,
     replay: Option<PathBuf>,
@@ -84,13 +94,20 @@ fn options() -> Option<Options> {
             "--campaign" => options.first = Some(First::Campaign(place(&args.next()?)?)),
             "--several" => {
                 let map = args.next()?.parse().ok().filter(|&map| is_for_several(map))?;
-                let by_computer: Vec<bool> = args.next()?.chars().map(|who| match who {
+                let who = args.next()?;
+                let pigs = who.chars().last().and_then(|last| last.to_digit(10)).map(|pigs| pigs as usize);
+                if pigs.is_some_and(|pigs| !(1..=4).contains(&pigs)) {
+                    return None;
+                }
+                let by_computer: Vec<bool> = who.trim_end_matches(|c: char| c.is_ascii_digit()).chars().map(|who| match who {
                     'p' => Some(false),
                     'c' => Some(true),
                     _ => None,
                 }).collect::<Option<_>>()?;
-                options.first = Some(First::Several(map, Some(by_computer).filter(|all| Party::PLAYERS.contains(&all.len()))?));
+                options.first = Some(First::Several(map, Some(by_computer).filter(|all| Party::PLAYERS.contains(&all.len()))?, pigs));
             }
+            "--host" => options.host = Some(args.next()?.parse().ok()?),
+            "--join" => (options.join, options.first) = (Some(args.next()?.parse().ok()?), Some(First::Joined)),
             "--nation" => options.nation = args.next()?.parse().ok().filter(|&nation: &usize| nation < 6)?,
             "--launcher" => options.has_launcher = true,
             "--mute" => options.is_mute = true,
@@ -110,7 +127,9 @@ fn options() -> Option<Options> {
             _ => return None,
         }
     }
-    (options.pictures.is_none() || options.replay.is_some()).then_some(options)
+    let has_battle = options.host.is_none() || matches!(options.first, Some(First::Several(..)));
+    let is_one = options.host.is_none() || options.join.is_none();
+    ((options.pictures.is_none() || options.replay.is_some()) && has_battle && is_one).then_some(options)
 }
 
 fn main() -> ExitCode {
@@ -191,8 +210,13 @@ fn run(options: &Options) -> Result<(), String> {
     let files = Folder(data.clone());
     let recording = options.replay.as_ref().map(|file| std::fs::read(file).map_err(in_file(file))).transpose()?;
     if let (Some(recording), Some((folder, steps))) = (&recording, &options.pictures) {
-        return write_pictures(&files, recording, folder, steps, options.size.unwrap_or((1280, 960)), looks(&settings), &settings);
+        return write_pictures(&files, recording, folder, steps, options.size.unwrap_or((1280, 960)), looks(&settings, Some(PigDetail::Full)), &settings);
     }
+    let line = match (options.host, options.join) {
+        (Some(address), _) => Some(meeting::host(address)?),
+        (None, Some(address)) => Some(meeting::join(address)?),
+        (None, None) => None,
+    };
     let rate = PictureRate::of(&settings);
     // Whoever says a size wants that one, and only now.
     let (shape_file, asked) = (saves.join("window.txt"), settings.get(Setting::WindowMode));
@@ -215,8 +239,18 @@ fn run(options: &Options) -> Result<(), String> {
             return Ok(());
         }
     }
+    let suits = {
+        let (has_own, kind) = screen.kind_of_card();
+        let (own, all) = (memory_of_card(kind), memory());
+        let suits = that_suits(has_own, own, all);
+        let in_mb = |bytes: Option<u64>| bytes.map_or_else(|| "unknown".into(), |bytes| format!("{} MB", bytes >> 20));
+        journal::note(&format!("memory {}, the card {} {}: pigs that suit it: {suits:?}", in_mb(all), if has_own { "has its own," } else { "shares it," }, in_mb(own)));
+        suits
+    };
     let mut app = App {
         help: None,
+        brush: Brush::new(Folder(data.clone())),
+        suits,
         topic: Default::default(),
         texts: Texts::load(&files)?,
         files: &files,
@@ -231,6 +265,7 @@ fn run(options: &Options) -> Result<(), String> {
         help_place: None,
         page_of: None,
         is_closed: false,
+        line,
         dark_since: None,
         sound: None,
         screen,
@@ -280,6 +315,7 @@ fn write_pictures(files: &Folder, recording: &[u8], folder: &Path, steps: &[u32]
     screen.make_coarse(looks.is_coarse);
     println!("{}, {} x {}, nobody sees it", screen.card(), size.0, size.1);
     let mut show = Show::begin(&mut screen, files, &beginning, Player::Recording(replay), None, Output::None, looks)?;
+    show.finish_painting(&mut screen, files, &looks)?;
     let last = steps.iter().copied().max().unwrap_or(0);
     for step in 1..=last {
         let (course, _) = show.step(&nobody())?;

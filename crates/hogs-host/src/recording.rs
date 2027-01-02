@@ -5,7 +5,7 @@
 use std::io::Write;
 
 use hogs_render::pages::menu::players::Holder;
-use hogs_sim::campaign::{Choice, Party};
+use hogs_sim::campaign::{self, Choice, Party};
 use hogs_sim::chance::{Code, Recipe};
 use hogs_sim::faults::Repairs;
 use hogs_sim::game::Shell;
@@ -17,7 +17,7 @@ use hogs_sim::world::{ThingId, World};
 
 const MARK: &[u8; 8] = b"HOGSPLAY";
 /// Goes up when the format changes, or the battle in such a way that old plays would run differently.
-const VERSION: u32 = 10;
+const VERSION: u32 = 11;
 /// In plays of this one the computer's pigs never walked, and it says nothing about that.
 const BEFORE_WALKING: u32 = 5;
 /// Up to this one everything was repaired that stops the shipped game, and the plays do not say so.
@@ -34,6 +34,8 @@ const NOTE: u8 = 2;
 const ANSWER: u8 = 4;
 /// Before the step somebody got another controller. Only where everybody has one of their own.
 const HOLDERS: u8 = 8;
+/// Before the step the computer took over somebody who had left. Only with three or more at PCs of their own.
+const TAKEN: u8 = 16;
 const END: u8 = 0x80;
 
 /// What was settled before the battle began.
@@ -47,6 +49,42 @@ pub struct Beginning {
     pub volumes: [i16; 2],
     /// Names of pigs that are no texts of the game, by the numbers they have in the battle, in the letters of the fonts.
     pub names: Vec<(i32, Vec<u8>)>,
+}
+
+impl Beginning {
+    /// As a recording begins with it. [`Replay::read`] reads it.
+    pub fn bytes(&self) -> Vec<u8> {
+        let mut bytes = MARK.to_vec();
+        put(&mut bytes, VERSION);
+        let Beginning { choice, computers_walk, repairs, has_speech, volumes, names } = self;
+        put(&mut bytes, (*computers_walk).into());
+        put(&mut bytes, u32::from(repairs.camp_ends) | u32::from(repairs.nothing_stops) << 1);
+        put(&mut bytes, choice.mission as u32);
+        put(&mut bytes, choice.simple_weapons.into());
+        put(&mut bytes, choice.enemy_is_perfect.into());
+        put(&mut bytes, choice.seed);
+        put(&mut bytes, (*has_speech).into());
+        volumes.iter().for_each(|&volume| put(&mut bytes, volume as u16 as u32));
+        put(&mut bytes, choice.squads.len() as u32);
+        put_party(&mut bytes, choice.party.as_ref());
+        put_recipe(&mut bytes, choice.recipe.as_ref());
+        for squad in &choice.squads {
+            put(&mut bytes, squad.nation as u32);
+            put(&mut bytes, squad.members.len() as u32);
+            for Member { rank, nation, person } in &squad.members {
+                let Person { name, voice, speaker, next_word, next_shout, next_farewell } = *person;
+                [*rank as u32, *nation as u32, name as u32].into_iter().for_each(|number| put(&mut bytes, number));
+                [voice, speaker, next_word, next_shout, next_farewell].into_iter().for_each(|number| put(&mut bytes, number.into()));
+            }
+        }
+        put(&mut bytes, names.len() as u32);
+        for (number, letters) in names {
+            put(&mut bytes, *number as u32);
+            put(&mut bytes, letters.len() as u32);
+            letters.iter().for_each(|&letter| put(&mut bytes, letter.into()));
+        }
+        bytes
+    }
 }
 
 /// What the battle is told before a step: it asks who speaks, and whether a pig still groans.
@@ -95,12 +133,26 @@ pub fn note(world: &World) -> u32 {
 }
 
 /// Numbers in as few bytes as they need, seven bits in each.
-fn put(out: &mut Vec<u8>, mut number: u32) {
+pub(crate) fn put(out: &mut Vec<u8>, mut number: u32) {
     while number >= 0x80 {
         out.push(number as u8 | 0x80);
         number >>= 7;
     }
     out.push(number as u8);
+}
+
+/// The next of them. Nothing: there is none, or it is too long.
+pub(crate) fn take(left: &mut &[u8]) -> Option<u32> {
+    let mut number = 0;
+    for shift in (0..35).step_by(7) {
+        let (&byte, rest) = left.split_first()?;
+        *left = rest;
+        number |= u32::from(byte & 0x7f) << shift;
+        if byte < 0x80 {
+            return Some(number);
+        }
+    }
+    None
 }
 
 /// The rules of several players; a number that may be missing is moved on by one, so that 0 is none.
@@ -167,8 +219,12 @@ impl Shell for Listening<'_> {
     }
 }
 
+fn take_over(world: &mut World, players: u32) {
+    (0..world.stage.players.len()).filter(|player| players >> player & 1 != 0).for_each(|player| campaign::take_over(world, player));
+}
+
 /// Nothing, the keyboard, and the pads after it.
-fn number_of(holder: Option<Holder>) -> u32 {
+pub(crate) fn number_of(holder: Option<Holder>) -> u32 {
     match holder {
         None => 0,
         Some(Holder::Keyboard) => 1,
@@ -176,7 +232,7 @@ fn number_of(holder: Option<Holder>) -> u32 {
     }
 }
 
-fn holder_of(number: u32) -> Option<Holder> {
+pub(crate) fn holder_of(number: u32) -> Option<Holder> {
     match number {
         0 => None,
         1 => Some(Holder::Keyboard),
@@ -192,47 +248,26 @@ pub struct Recorder<W: Write> {
     steps: u32,
     /// Who holds what from the next step on, if that has changed.
     holders: Option<Vec<Option<Holder>>>,
+    /// Players the computer has taken over before the next step, a bit for each.
+    taken: u32,
 }
 
 impl<W: Write> Recorder<W> {
     pub fn begin(mut out: W, beginning: &Beginning) -> std::io::Result<Self> {
-        let mut bytes = MARK.to_vec();
-        put(&mut bytes, VERSION);
-        let Beginning { choice, computers_walk, repairs, has_speech, volumes, names } = beginning;
-        put(&mut bytes, (*computers_walk).into());
-        put(&mut bytes, u32::from(repairs.camp_ends) | u32::from(repairs.nothing_stops) << 1);
-        put(&mut bytes, choice.mission as u32);
-        put(&mut bytes, choice.simple_weapons.into());
-        put(&mut bytes, choice.enemy_is_perfect.into());
-        put(&mut bytes, choice.seed);
-        put(&mut bytes, (*has_speech).into());
-        volumes.iter().for_each(|&volume| put(&mut bytes, volume as u16 as u32));
-        put(&mut bytes, choice.squads.len() as u32);
-        put_party(&mut bytes, choice.party.as_ref());
-        put_recipe(&mut bytes, choice.recipe.as_ref());
-        for squad in &choice.squads {
-            put(&mut bytes, squad.nation as u32);
-            put(&mut bytes, squad.members.len() as u32);
-            for Member { rank, nation, person } in &squad.members {
-                let Person { name, voice, speaker, next_word, next_shout, next_farewell } = *person;
-                [*rank as u32, *nation as u32, name as u32].into_iter().for_each(|number| put(&mut bytes, number));
-                [voice, speaker, next_word, next_shout, next_farewell].into_iter().for_each(|number| put(&mut bytes, number.into()));
-            }
-        }
-        put(&mut bytes, names.len() as u32);
-        for (number, letters) in names {
-            put(&mut bytes, *number as u32);
-            put(&mut bytes, letters.len() as u32);
-            letters.iter().for_each(|&letter| put(&mut bytes, letter.into()));
-        }
-        out.write_all(&bytes)?;
+        out.write_all(&beginning.bytes())?;
         out.flush()?;
-        Ok(Recorder { out, waiting: Vec::new(), last: Vec::new(), steps: 0, holders: None })
+        Ok(Recorder { out, waiting: Vec::new(), last: Vec::new(), steps: 0, holders: None, taken: 0 })
     }
 
     /// From the next step on everybody has this in the hands.
     pub fn hold(&mut self, holders: Vec<Option<Holder>>) {
         self.holders = Some(holders);
+    }
+
+    /// From the next step on the computer plays these, a bit for each.
+    pub fn take_over(&mut self, world: &mut World, players: u32) {
+        self.taken |= players;
+        take_over(world, players);
     }
 
     /// One step: `step` does it with the shell it is given, after the battle was told what it hears.
@@ -243,6 +278,18 @@ impl<W: Write> Recorder<W> {
     /// The same for what the menu of a pause does between two steps.
     pub fn answer<T>(&mut self, world: &mut World, before: &Heard, shell: &mut dyn Shell, answer: impl FnOnce(&mut World, &mut dyn Shell) -> T) -> std::io::Result<T> {
         self.write_down(world, before, shell, answer, ANSWER)
+    }
+
+    /// The numbers of the last step, as [`Recorder::follow`] takes them.
+    pub fn last(&self) -> &[u32] {
+        &self.last
+    }
+
+    /// A step that was decided elsewhere, with the numbers it had there. Nothing: it does not fit to this battle, which then is no longer the same.
+    pub fn follow<T>(&mut self, world: &mut World, answers: &[u32], is_answer: bool, step: impl FnOnce(&mut World, &mut dyn Shell) -> T) -> std::io::Result<Option<T>> {
+        let (heard, mut answering) = Answering::after_heard(answers);
+        let outcome = self.write_down(world, &heard, &mut answering, step, if is_answer { ANSWER } else { 0 })?;
+        Ok(answering.is_used_up().then_some(outcome))
     }
 
     fn write_down<T>(
@@ -257,8 +304,11 @@ impl<W: Write> Recorder<W> {
         let heard = listening.heard;
         self.steps += 1;
         let (is_new, notes) = (heard != self.last, self.steps.is_multiple_of(NOTE_EVERY));
-        let holders = self.holders.take();
-        self.waiting.push(kind | if holders.is_some() { HOLDERS } else { 0 } | if is_new { NEW_ANSWERS } else { 0 } | if notes { NOTE } else { 0 });
+        let (holders, taken) = (self.holders.take(), std::mem::take(&mut self.taken));
+        self.waiting.push(kind | if taken != 0 { TAKEN } else { 0 } | if holders.is_some() { HOLDERS } else { 0 } | if is_new { NEW_ANSWERS } else { 0 } | if notes { NOTE } else { 0 });
+        if taken != 0 {
+            put(&mut self.waiting, taken);
+        }
         if let Some(holders) = holders {
             put(&mut self.waiting, holders.len() as u32);
             holders.into_iter().for_each(|holder| put(&mut self.waiting, number_of(holder)));
@@ -315,7 +365,22 @@ struct Answering<'a> {
     is_short: bool,
 }
 
-impl Answering<'_> {
+impl<'a> Answering<'a> {
+    /// A step's numbers as a recording keeps them: what the battle was told before, and then what it was answered.
+    fn after_heard(answers: &'a [u32]) -> (Heard, Self) {
+        let mut answering = Answering { left: answers.iter(), is_short: false };
+        let voice = answering.next() as i32;
+        let speaker = answering.next().checked_sub(1).map(ThingId);
+        let count = answering.next().min(answering.left.len() as u32 / 2);
+        let sounds = (0..count).map(|_| (ThingId(answering.next()), answering.next().checked_sub(1).map(|sound| sound as i32))).collect();
+        (Heard { voice, speaker, sounds }, answering)
+    }
+
+    /// As many as were asked for, no more and no less.
+    fn is_used_up(&self) -> bool {
+        !self.is_short && self.left.len() == 0
+    }
+
     fn next(&mut self) -> u32 {
         self.left.next().copied().unwrap_or_else(|| {
             self.is_short = true;
@@ -376,16 +441,7 @@ impl<'a> Replay<'a> {
     }
 
     fn number(&mut self) -> Option<u32> {
-        let mut number = 0;
-        for shift in (0..35).step_by(7) {
-            let (&byte, rest) = self.left.split_first()?;
-            self.left = rest;
-            number |= u32::from(byte & 0x7f) << shift;
-            if byte < 0x80 {
-                return Some(number);
-            }
-        }
-        None
+        take(&mut self.left)
     }
 
     /// What comes next is no whole step, but the menu of a pause.
@@ -400,8 +456,12 @@ impl<'a> Replay<'a> {
         if kind == END {
             return Err(Stop::End);
         }
-        if kind & !(NEW_ANSWERS | NOTE | ANSWER | HOLDERS) != 0 {
+        if kind & !(NEW_ANSWERS | NOTE | ANSWER | HOLDERS | TAKEN) != 0 {
             return Err(Stop::Unreadable(format!("a step of an unknown kind after {}", self.steps)));
+        }
+        if kind & TAKEN != 0 {
+            let players = self.number().ok_or(Stop::BrokenOff)?;
+            take_over(world, players);
         }
         if kind & HOLDERS != 0 {
             let count = self.number().ok_or(Stop::BrokenOff)?;
@@ -411,17 +471,12 @@ impl<'a> Replay<'a> {
             let count = self.number().ok_or(Stop::BrokenOff)?;
             self.answers = (0..count).map(|_| self.number()).collect::<Option<_>>().ok_or(Stop::BrokenOff)?;
         }
-        let mut answering = Answering { left: self.answers.iter(), is_short: false };
-        let voice = answering.next() as i32;
-        let speaker = answering.next().checked_sub(1).map(ThingId);
-        let count = answering.next().min(answering.left.len() as u32 / 2);
-        let sounds = (0..count).map(|_| (ThingId(answering.next()), answering.next().checked_sub(1).map(|sound| sound as i32))).collect();
-        Heard { voice, speaker, sounds }.tell(world);
+        let (heard, mut answering) = Answering::after_heard(&self.answers);
+        heard.tell(world);
         world.faults.stick_slips = self.version <= STICK_SLIPS;
         let outcome = step(world, &mut answering);
         self.steps += 1;
-        let is_other = answering.is_short || answering.left.len() != 0;
-        let is_other = is_other || kind & NOTE != 0 && self.number().ok_or(Stop::BrokenOff)? != note(world);
+        let is_other = !answering.is_used_up() || kind & NOTE != 0 && self.number().ok_or(Stop::BrokenOff)? != note(world);
         if is_other { Err(Stop::OtherWay(self.steps)) } else { Ok(outcome) }
     }
 }
@@ -489,7 +544,7 @@ mod tests {
     fn an_older_play_has_the_repairs() {
         let (mut file, _) = play(200);
         let (version, repairs) = (MARK.len(), MARK.len() + 2);
-        assert_eq!((file[version], file[repairs]), (10, 1), "only the camp is repaired in it");
+        assert_eq!((u32::from(file[version]), file[repairs]), (VERSION, 1), "only the camp is repaired in it");
         file[version] = 7;
         file.remove(repairs);
         let (read, mut replay) = Replay::read(&file).unwrap();

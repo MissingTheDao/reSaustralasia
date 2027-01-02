@@ -1,0 +1,6 @@
+[package]
+name = "hogs-paint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Paints the ground anew from the game's own pictures"

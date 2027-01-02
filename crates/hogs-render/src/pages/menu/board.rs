@@ -28,15 +28,18 @@ pub enum Naming {
     Pig,
     /// The word of a level made by lot.
     Code,
+    /// Where another PC of the home network is: only digits and dots. The original has no title for that.
+    Address,
 }
 
 impl Naming {
-    /// Number of the title, and how many letters a name has.
+    /// Number of the title, which is for the original's own pages, and how many letters a name has.
     fn title_and_longest(self) -> (i32, usize) {
         match self {
             Naming::Squad => (0x44, 13),
             Naming::Pig => (0x34, 7),
             Naming::Code => (0x2f, 11),
+            Naming::Address => (0x2f, 15),
         }
     }
 }
@@ -102,6 +105,8 @@ pub struct BoardPage {
     /// Nothing before the first key.
     written: Option<Letters>,
     field: Field,
+    /// In place of the original's.
+    title: Option<Letters>,
 }
 
 /// Where the letters begin, and how wide they may stand.
@@ -127,10 +132,21 @@ impl BoardPage {
         const LEFT_OUT: i32 = 7;
         let [wide, _] = sheet.fonts.letter_size(Font::Small, WIDE_LETTER);
         let columns = on_screen([LETTERS_ROOM, 0])[0] / (wide + APART) - LEFT_OUT;
-        let field = Field::new(words(texts, ALL), usize::try_from(columns).unwrap_or(1));
+        let letters = if naming == Naming::Address { b"1234567890".to_vec() } else { words(texts, ALL) };
+        let field = Field::new(letters, usize::try_from(columns).unwrap_or(1));
         // There is no old word: one without a letter is refused.
-        let written = (naming == Naming::Code).then(Vec::new);
-        BoardPage { sheet, owner: None, naming, old, written, field }
+        let written = match naming {
+            Naming::Code => Some(Vec::new()),
+            // The last one is there again.
+            Naming::Address => Some(old.clone()),
+            _ => None,
+        };
+        BoardPage { sheet, owner: None, naming, old, written, field, title: None }
+    }
+
+    /// Where another PC is. `last`: where one has gone before.
+    pub fn load_address(files: &dyn Files, title: Letters, last: Letters, texts: &Texts) -> Result<BoardPage, String> {
+        Ok(BoardPage { title: Some(title), ..BoardPage::load(files, Naming::Address, last, texts)? })
     }
 
     pub fn press(&mut self, pressed: u32) -> Option<Wanted> {
@@ -155,6 +171,8 @@ impl BoardPage {
         let count = self.field.letters.len();
         let place = match letter.to_ascii_uppercase() {
             ' ' => Some(count + GAP),
+            '.' if self.naming == Naming::Address => Some(count + GAP),
+            letter @ '0'..='9' if self.naming == Naming::Address => self.field.letters.iter().position(|&other| char::from(other) == letter),
             letter @ 'A'..='Z' => self.field.letters.iter().position(|&other| char::from(other) == letter),
             _ => None,
         };
@@ -183,6 +201,7 @@ impl BoardPage {
             Some(DELETE) => {
                 self.written.get_or_insert_default().pop();
             }
+            Some(GAP) if self.naming == Naming::Address => self.add(b'.'),
             Some(GAP) => self.add(b' '),
             Some(_) => return self.finish(),
         }
@@ -212,7 +231,7 @@ impl BoardPage {
         self.sheet.go_on(milliseconds);
         self.sheet.page(window, |brush| {
             self.sheet.move_to(brush, Part::Lines);
-            self.sheet.write(brush, Font::Large, words(texts, self.naming.title_and_longest().0), TITLE, [0; 2]);
+            self.sheet.write(brush, Font::Large, self.title.clone().unwrap_or_else(|| words(texts, self.naming.title_and_longest().0)), TITLE, [0; 2]);
             draw_owner(&self.sheet, brush, texts, picture::PAD, self.owner, [700, 152, 200], [570.0, 74.0]);
             self.sheet.move_to(brush, Part::Board);
             if self.sheet.has_words() {
@@ -231,12 +250,14 @@ impl BoardPage {
         const PLACE: [i32; 3] = [304, 82, 400];
         const OLD_BLINKS: [(u16, u32); 2] = [(0, 21), (1, 20)];
         const DOT: u8 = b'.';
+        // In an address they would be read as part of it.
+        let dot = if self.naming == Naming::Address { b' ' } else { DOT };
         let name = match &self.written {
             None if self.sheet.is_out(&OLD_BLINKS) => return,
             None => self.old.clone(),
             Some(written) => {
                 let dots = self.naming.title_and_longest().1.saturating_sub(written.len());
-                [written.clone(), vec![DOT; dots]].concat()
+                [written.clone(), vec![dot; dots]].concat()
             }
         };
         self.sheet.write(brush, Font::Small, name, PLACE, PAGE);
@@ -287,7 +308,13 @@ impl BoardPage {
         let x = left + column_width * (self.field.columns as i32 + 1) - NEARER;
         let chosen = self.field.cursor.checked_sub(self.field.letters.len());
         for (key, picture) in picture::KEYS.into_iter().enumerate() {
-            if chosen != Some(key) || !self.sheet.is_out(&PICTURES_BLINK) {
+            if chosen == Some(key) && self.sheet.is_out(&PICTURES_BLINK) {
+                continue;
+            }
+            if key == GAP && self.naming == Naming::Address {
+                // No address has a gap, but all have dots.
+                self.sheet.write_from(brush, Font::Small, b".".to_vec(), [x, top + row_height * key as i32]);
+            } else {
                 brush.put(picture, [x as f32, (top + row_height * key as i32 - HIGHER) as f32]);
             }
         }
@@ -337,6 +364,13 @@ mod tests {
     fn field(cursor: usize) -> Field {
         let letters = (b'A'..=b'Z').chain(*b"[]\\-*&'+,0123456789").collect();
         Field { cursor, ..Field::new(letters, 10) }
+    }
+
+    #[test]
+    fn an_address_has_digits_and_dots() {
+        let mut page = BoardPage::with(Sheet::for_tests(PICTURES.len(), PageKind::Letters), Naming::Address, b"10.0".to_vec(), &Texts::default());
+        "x.0 .255.255.255".chars().for_each(|letter| page.type_letter(letter));
+        assert_eq!(page.press(hogs_sim::stage::keys::ACTION), Some(Wanted::Named(Some(b"10.0.0..255.255".to_vec()))));
     }
 
     #[test]

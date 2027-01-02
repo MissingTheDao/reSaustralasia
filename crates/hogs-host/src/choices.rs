@@ -64,7 +64,6 @@ const fn choice(setting: Setting, name: Words, values: &'static [Words]) -> Choi
 /// The last topic stands by itself and has the presets.
 const TOPICS: [(Words, &[Choice]); 5] = [
     (["Bild", "Picture", "Image", "Imagen"], &[
-        choice(Setting::WindowMode, ["Fenster", "Window", "Fenêtre", "Ventana"], &[["normal", "normal", "normale", "normal"], ["Vollbild", "full screen", "plein écran", "completa"]]),
         choice(Setting::Wide, ["Breitbild", "Widescreen", "Écran large", "Panorámica"], SWITCH),
         choice(Setting::PictureRate, ["Bildrate", "Frame rate", "Fluidité", "Fluidez"], &[
             ["25", "25", "25", "25"], ["30", "30", "30", "30"], ["60", "60", "60", "60"], ["120", "120", "120", "120"], ["144", "144", "144", "144"], ["165", "165", "165", "165"], ["240", "240", "240", "240"], ["320", "320", "320", "320"], ["Bildschirm", "screen", "écran", "pantalla"],
@@ -74,6 +73,8 @@ const TOPICS: [(Words, &[Choice]); 5] = [
         choice(Setting::Edges, ["Kanten", "Edges", "Contours", "Bordes"], &[["stufig", "rough", "bruts", "toscos"], ["glatt", "smooth", "lissés", "suaves"]]),
         choice(Setting::Letters, ["Schrift", "Letters", "Lettres", "Letras"], &[["weich", "soft", "douces", "suaves"], ["scharf", "sharp", "nettes", "nítidas"]]),
         choice(Setting::Drawings, ["Zeichnungen", "Drawings", "Dessins", "Dibujos"], &[["weich", "soft", "doux", "suaves"], ["scharf", "sharp", "nets", "nítidos"]]),
+        choice(Setting::FineGround, ["Feiner Boden", "Finer ground", "Sol détaillé", "Suelo fino"], &[["aus", "off", "non", "no"], ["fein", "fine", "fin", "fino"], ["gemalt", "painted", "peint", "pintado"]]),
+        choice(Setting::FinePigs, ["Feine Schweine", "Finer pigs", "Cochons fins", "Cerdos finos"], &[["aus", "off", "non", "no"], ["leicht", "light", "léger", "ligero"], ["voll", "full", "complet", "completo"], ["auto", "auto", "auto", "auto"]]),
         choice(Setting::Light, ["Licht", "Light", "Lumière", "Luz"], &[["PC", "PC", "PC", "PC"], ["PlayStation", "PlayStation", "PlayStation", "PlayStation"]]),
         choice(Setting::Haze, ["Dunst", "Haze", "Brume", "Bruma"], SWITCH),
     ]),
@@ -91,6 +92,7 @@ const TOPICS: [(Words, &[Choice]); 5] = [
     ]),
     (["Spiel", "Game", "Jeu", "Juego"], &[
         choice(Setting::ComputersWalk, ["Gegner laufen", "Enemies walk", "Ennemis mobiles", "Enemigos andan"], SWITCH),
+        choice(Setting::WindowMode, ["Fenster", "Window", "Fenêtre", "Ventana"], &[["normal", "normal", "normale", "normal"], ["Vollbild", "full screen", "plein écran", "completa"]]),
         choice(Setting::InBackground, ["Im Hintergrund", "Background", "Arrière-plan", "Segundo plano"], &[["weiter", "runs on", "continue", "sigue"], ["Pause", "pauses", "pause", "pausa"]]),
     ]),
     // What was a fault of the shipped game.

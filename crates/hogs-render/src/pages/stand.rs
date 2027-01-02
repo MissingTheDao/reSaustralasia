@@ -1,6 +1,10 @@
 //! The pig on its barrel: on the page of the squad the one under the cursor, beside the choice of the team one in the uniform of the
 //! nation. It comes up from below, breathes, looks round and now and then does something silly.
 
+use std::cell::RefCell;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use hogs_formats::model::{read_skeleton, Bone, BONES};
 use hogs_formats::movement::{read_movements, Pose};
 use hogs_formats::Files;
@@ -10,6 +14,7 @@ use hogs_sim::world::ThingId;
 use retro_wgpu::{Gpu, Renderer};
 
 use crate::hud::list::Mirror;
+use crate::scene::finer_pigs::PigDetail;
 use crate::scene::models::Painter;
 use crate::scene::pigs::{between, Pigs};
 use crate::scene::snapshot::{Figure, BUILDS};
@@ -66,27 +71,37 @@ impl Movements {
 
 /// The pigs of the pages. The stand and the runner share them.
 pub struct Company {
-    pigs: Pigs,
+    /// Better ones may take their place while a page is shown.
+    pigs: RefCell<Pigs>,
     painter: Painter,
     pub movements: Movements,
+    /// Nobody needs better ones for it any more.
+    is_over: Arc<AtomicBool>,
 }
+
+/// What is to be dressed for a page: the nations, how fine, in which colours, and when nobody wants it any more.
+pub type Order = (Vec<usize>, PigDetail, Wash, Arc<AtomicBool>);
 
 impl Company {
     /// `nations` by the numbers of the battle. The colours are those of the mission that was fought, on the pages that follow it at once,
-    /// and otherwise always the same. `has_lamps`: the light is that of the PlayStation, and the pigs keep their own colours.
-    pub fn load(gpu: &Gpu, renderer: &mut Renderer, files: &dyn Files, nations: &[usize], fought: Option<i32>, has_lamps: bool) -> Result<Company, String> {
+    /// and otherwise always the same. `has_lamps`: the light is that of the PlayStation, and the pigs keep their own colours. Nothing is waited for: finer pigs
+    /// that are not ready are to be dressed beside it, and come onto the page then.
+    pub fn load(gpu: &Gpu, renderer: &mut Renderer, files: &dyn Files, nations: &[usize], fought: Option<i32>, (has_lamps, detail): (bool, Option<PigDetail>)) -> Result<(Company, Option<Order>), String> {
         /// In the menus.
         const USUAL: i32 = 1;
         let mut painter = Painter::new(gpu, renderer)?.under(has_lamps.then(Lamps::of_menus));
         painter.haze = [1.0e6, 2.0e6];
         let wash = if has_lamps { Wash::default().under_lamps() } else { Wash::of_mission(fought.unwrap_or(USUAL)) };
-        let pigs = Pigs::load(gpu, renderer, files, &wash, nations, has_lamps)?;
-        Ok(Company { pigs, painter, movements: Movements::load(files)? })
+        let pigs = Pigs::load_now(gpu, renderer, files, &wash, nations, has_lamps, detail)?;
+        let is_over = Arc::new(AtomicBool::new(false));
+        let order = detail.filter(|_| !pigs.are_dressed()).map(|detail| (nations.to_vec(), detail, wash, is_over.clone()));
+        Ok((Company { pigs: RefCell::new(pigs), painter, movements: Movements::load(files)?, is_over }, order))
     }
 
     /// Gives back what lies on the graphics card.
     pub fn close(self, renderer: &mut Renderer) {
-        self.pigs.close(renderer);
+        self.is_over.store(true, Ordering::Relaxed);
+        self.pigs.into_inner().close(renderer);
     }
 }
 
@@ -152,7 +167,9 @@ impl Body {
         };
         renderer.clear(None, Some(1.0), None);
         renderer.set_view(&eye(window).view(window));
-        company.pigs.draw(gpu, renderer, &company.painter, &figure, &between(before, now, part), AHEAD);
+        let mut pigs = company.pigs.borrow_mut();
+        pigs.go_on(gpu, renderer);
+        pigs.draw(gpu, renderer, &company.painter, &figure, &between(before, now, part), AHEAD);
     }
 }
 

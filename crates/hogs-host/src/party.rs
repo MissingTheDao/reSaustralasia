@@ -9,7 +9,6 @@ use hogs_render::pages::menu::players::{Holder, Plain, PlayersPage};
 use hogs_render::pages::menu::question::About;
 use hogs_render::pages::menu::{Wanted, ACCEPT, BACK, ESCAPE};
 use hogs_render::pages::score::{LineUp, ScorePage};
-use hogs_render::pages::stand::Company;
 use hogs_render::Around;
 use hogs_sim::chance::{Code, Feature, Features, Recipe};
 use hogs_sim::random::Random;
@@ -22,6 +21,7 @@ use crate::app::App;
 use crate::choices::{Language, Words};
 use crate::career::{draw, open, Troop};
 use crate::hands::Hands;
+use crate::journal;
 use crate::pictures::Picture;
 use crate::recording::Beginning;
 
@@ -76,9 +76,7 @@ impl App<'_> {
     pub(crate) fn party(&mut self, table: &mut Table, hud: &Hud, random: &mut Random) -> Result<Option<()>, String> {
         /// Every nation of the battle, and the makers' own.
         const ALL: [usize; 7] = [0, 1, 2, 3, 4, 5, 6];
-        let has_lamps = self.looks().has_lamps;
-        let (gpu, renderer) = self.screen.parts();
-        let mut company = Troop { nation: 0, pigs: Company::load(gpu, renderer, self.files, &ALL, None, has_lamps)? };
+        let mut company = Troop { nation: 0, pigs: self.company_of(&ALL, None)? };
         let end = self.party_of(&mut company, table, hud, random);
         company.pigs.close(self.screen.parts().1);
         end
@@ -92,12 +90,17 @@ impl App<'_> {
             const OWN: Words = ["EIGENE CONTROLLER", "OWN CONTROLLERS", "CHACUN LA SIENNE", "MANDOS PROPIOS"];
             const CHOICE: Words = ["EINER FÜR ALLE ODER JEDER SEINEN", "ONE FOR ALL OR ONE FOR EACH", "UNE POUR TOUS OU CHACUN LA SIENNE", "UNO PARA TODOS O UNO PARA CADA UNO"];
             const TAKE: Words = ["JEDER DRÜCKT EINMAL EINEN KNOPF", "EVERYBODY PRESSES A BUTTON", "CHACUN APPUIE SUR UN BOUTON", "QUE CADA UNO PULSE UN BOTÓN"];
+            const NETWORK: Words = ["MIT ANDEREN PCS IM HEIMNETZ", "WITH OTHER PCS AT HOME", "AVEC D'AUTRES PC DU RÉSEAU", "CON OTROS PC DE LA RED"];
             let word = |words: Words| letters(words[Language::of(hud.texts()) as usize]);
-            let hint = self.looks().is_tidy.then(|| Plain { turn: word(TURN), ways: [word(ONE), word(OWN)], choice: word(CHOICE), take: word(TAKE) });
+            let hint = self.looks().is_tidy.then(|| Plain { turn: word(TURN), ways: [word(ONE), word(OWN)], choice: word(CHOICE), take: word(TAKE), network: Some(word(NETWORK)) });
             let mut players = PlayersPage::load(self.files, table.places, hint)?;
             (players.has_own, players.holders) = (table.has_own && self.looks().is_tidy, table.holders);
             let wanted = unless_closed!(self.show(&mut players, hud));
             (table.places, table.has_own, table.holders) = (*players.places(), players.has_own, players.holders);
+            if wanted == Wanted::Network {
+                unless_closed!(self.network(table.rules, company, hud, random));
+                continue;
+            }
             if wanted != Wanted::Seated {
                 return Ok(Some(()));
             }
@@ -143,6 +146,8 @@ impl App<'_> {
                 }
                 continue;
             };
+            // The level is known now. Who fights may still change, but those pigs are soon painted.
+            self.paint_ahead(&several.choice(0));
             match unless_closed!(self.squads(several, table, company, hud, random)) {
                 Then::Levels => continue,
                 Then::ToMain => return Ok(Some(true)),
@@ -235,18 +240,31 @@ impl App<'_> {
             return Ok(Some(true));
         }
         let nations: Vec<usize> = beginning.choice.squads.iter().map(|squad| squad.nation as usize).collect();
-        let has_lamps = self.looks().has_lamps;
-        let (gpu, renderer) = self.screen.parts();
-        let company = Troop { nation: company.nation, pigs: Company::load(gpu, renderer, self.files, &nations, Some(several.mission_of_colours()), has_lamps)? };
+        let company = Troop { nation: company.nation, pigs: self.company_of(&nations, Some(several.mission_of_colours()))? };
         unless_closed!(self.run_into_dark(hud, &company, random));
         let score = several.score(&world, only_winner(&world), state != State::Decided);
-        let end = self.count(&score, &company, hud, random);
+        let end = self.count(&score, false, &company, hud, random);
         company.pigs.close(self.screen.parts().1);
         end
     }
 
-    fn count(&mut self, score: &Score, company: &Troop, hud: &Hud, random: &mut Random) -> Result<Option<bool>, String> {
-        let mut page = ScorePage::load(self.files, score)?;
+    /// What each has achieved in a battle with another PC.
+    pub(crate) fn result_of_linked(&mut self, beginning: &Beginning, world: &World, was_left: bool) -> Result<(), String> {
+        let Some(several) = Several::played(&beginning.choice, &beginning.names) else { return Ok(()) };
+        let (hud, random) = (self.hud()?, &mut Random(beginning.choice.seed));
+        let nations: Vec<usize> = beginning.choice.squads.iter().map(|squad| squad.nation as usize).collect();
+        let company = Troop { nation: nations[0], pigs: self.company_of(&nations, Some(several.mission_of_colours()))? };
+        if self.run_into_dark(&hud, &company, random)?.is_some() {
+            journal::page("result of several");
+            self.count(&several.score(world, only_winner(world), was_left), true, &company, &hud, random)?;
+        }
+        company.pigs.close(self.screen.parts().1);
+        hud.close(self.screen.parts().1);
+        Ok(())
+    }
+
+    fn count(&mut self, score: &Score, is_linked: bool, company: &Troop, hud: &Hud, random: &mut Random) -> Result<Option<bool>, String> {
+        let mut page = ScorePage::load(self.files, score, is_linked)?;
         page.art.has_soft_letters = !self.looks().is_tidy;
         let canvas = open(&mut self.screen, &page.art)?;
         let mut pigs = LineUp::new(score, random);

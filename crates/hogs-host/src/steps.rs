@@ -28,6 +28,11 @@ impl Steps {
         due
     }
 
+    /// The next step can not be taken yet. It is due at once when it can, and until then the picture lies where the last one left everything.
+    pub fn hold(&mut self) {
+        self.waiting = STEP;
+    }
+
     /// Where the picture lies: 0 where the step before the last one left everything, 1 where the last one did.
     pub fn part(&self) -> f32 {
         self.waiting.as_secs_f32() / STEP.as_secs_f32()
@@ -51,5 +56,7 @@ mod tests {
         assert_eq!(steps.part(), 0.25);
         assert_eq!(steps.after(ms(10_000)), MOST_AT_ONCE, "the PC was asleep");
         assert_eq!((steps.part(), steps.after(ms(39))), (0.0, 0));
+        steps.hold();
+        assert_eq!((steps.part(), steps.after(ms(0)), steps.part()), (1.0, 1, 0.0));
     }
 }

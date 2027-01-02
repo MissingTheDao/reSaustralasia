@@ -158,6 +158,12 @@ impl Screen {
         Ok(Screen { target, renderer, layout, still: None, backdrop: None, keeps_shape: false, is_smooth: false, is_coarse: false, told: (None, 1), passed_over: Vec::new() })
     }
 
+    /// The graphics card: whether it has memory of its own, and the numbers of its maker and its kind.
+    pub fn kind_of_card(&mut self) -> (bool, [u32; 2]) {
+        let info = &self.parts().0.info;
+        (info.device_type == wgpu::DeviceType::DiscreteGpu, [info.vendor, info.device])
+    }
+
     /// The card, and what draws with it. Both are needed at the same time.
     pub fn parts(&mut self) -> (&Gpu, &mut Renderer) {
         let gpu = match &self.target {

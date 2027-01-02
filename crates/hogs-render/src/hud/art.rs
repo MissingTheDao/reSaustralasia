@@ -367,6 +367,8 @@ pub enum Source<'a> {
     Paper(&'a str, [(&'a str, [usize; 2]); 2]),
     /// A page of a battle's end, which has [`KEYS`] keys painted into it, and behind it for each of them the plate without it.
     Board(&'a str),
+    /// The same where only the first key does something. What is painted for the other one is taken away.
+    BoardOfOne(&'a str),
     /// All of [`Button::ALL`], made from those in the small font of the battle.
     Buttons,
     /// All letters of a font of the menus: the name of its table, and that of its picture.
@@ -439,15 +441,20 @@ impl Art {
                     }
                     pages.push(keyed(&bitmap(files, name)?));
                 }
-                Source::Board(name) => {
-                    let board = bitmap(files, name)?;
+                Source::Board(name) | Source::BoardOfOne(name) => {
+                    let mut board = bitmap(files, name)?;
                     caps = key_caps::caps(&board);
-                    if caps.len() != KEYS {
+                    let is_of_one = matches!(source, Source::BoardOfOne(_));
+                    if caps.len() != KEYS && !(is_of_one && caps.len() == 1) {
                         return Err(format!("{name}: {} keys are painted there, not {KEYS}", caps.len()));
+                    }
+                    if is_of_one {
+                        caps.drain(1..).for_each(|cap| key_caps::empty_plate(&mut board, cap));
                     }
                     let empty = key_caps::without(&board, &caps);
                     let plates = |of: &Image, times: usize| -> Vec<Image> {
-                        caps.iter().map(|&[left, top, right, bottom]| of.part([left * times, top * times], [(right - left) * times, (bottom - top) * times])).collect()
+                        // There are always as many, so that the pictures behind them keep their numbers.
+                        caps.iter().cycle().take(KEYS).map(|&[left, top, right, bottom]| of.part([left * times, top * times], [(right - left) * times, (bottom - top) * times])).collect()
                     };
                     if is_redrawn {
                         let made = redrawn::all(&[board.clone(), empty.clone()]);

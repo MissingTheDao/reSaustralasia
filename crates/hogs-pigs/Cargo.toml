@@ -1,0 +1,6 @@
+[package]
+name = "hogs-pigs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Makes finer pigs, hats and faces from the game's own"

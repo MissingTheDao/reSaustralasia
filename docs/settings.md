@@ -5,13 +5,14 @@ game in both, but for *Enemies walk*.
 
 | Topic | Setting | Original | Modern |
 |---|---|---|---|
-| Picture | Window | normal or full screen; no style changes it | |
-| | Widescreen | off: 4:3, black at the sides | on (tried up to 21:9) |
+| Picture | Widescreen | off: 4:3, black at the sides | on (tried up to 21:9) |
 | | Frame rate | 25 | that of your screen; fixed rates and none at all can be chosen |
 | | Pixels | fine | fine; *PlayStation* draws battles in 512 x 256 points |
 | | Edges | rough | smooth |
 | | Letters | soft, as in the files | sharp |
 | | Drawings | soft, as in the files | sharp: menus, war map and newspaper drawn anew with clean edges; what lies over a battle keeps the pixels of the files |
+| | Finer ground | off | painted: when a battle is loaded, the ground is painted anew after the game's own pictures, with grass, sand, rock and cloth. fine: those pictures themselves, four times as fine |
+| | Finer pigs | off | auto: as much as suits the PC. full: bodies, clothes, hats and faces are made anew from the game's own, rounder and with finer pictures; for a graphics card with 2 GB of its own. light: with fewer faces and smaller pictures; for graphics that share the PC's memory. off below 4 GB of memory |
 | | Light | PC: even | PlayStation: coloured lamps, from the numbers in the game's files |
 | | Haze | on | off |
 | Sound | Music ducking | off | on: the music gets softer while somebody speaks |
@@ -23,6 +24,7 @@ game in both, but for *Enemies walk*.
 | | Pause | answers with the next step of the game | answers at once |
 | | Menu speed | 25 | 60 steps a second; 50 is that of the PlayStation version in Europe |
 | Game | Enemies walk | off: they look for a way and, by a slip in the game, never find one | on: they find it and walk |
+| | Window | normal or full screen; no style changes it | |
 | | Background | the battle runs on behind other windows | it pauses |
 | Fixes | Near ground | off | on: the ground right in front of the eye fits what stands on it |
 | | Texts | off | on: letters and map are not stretched, long names stay on the screen; the page for several players shows all four places and says how to change them, and there everybody can take a controller of their own. Then only its owner's counts in a turn and on the pages of their squad |

@@ -6,6 +6,9 @@
 
 pub mod effects;
 pub mod eye;
+mod exchange;
+pub mod fine;
+pub mod finer_pigs;
 pub mod flat;
 pub mod ground;
 pub mod lamps;
@@ -29,6 +32,8 @@ use retro_wgpu::{
     VertexWriter, Vertices,
 };
 use std::collections::BTreeMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use effects::Effects;
 use eye::{mix, narrowness, towards, Eye, USUAL};
@@ -102,17 +107,49 @@ pub struct Scene {
 const BRIGHT: i32 = 255;
 const SOLID: i32 = 255;
 
+/// What the mission does to the colours. With lamps nothing is made lighter beforehand, and pigs keep their colours.
+fn wash_of(world: &World, has_lamps: bool) -> Wash {
+    let wash = Wash::of_mission(mission_of_colours(world.battle.mission, world.battle.landscape));
+    if has_lamps { wash.under_lamps() } else { wash }
+}
+
+fn wash_of_pigs(world: &World, has_lamps: bool) -> Wash {
+    if has_lamps { Wash::default().under_lamps() } else { wash_of(world, has_lamps) }
+}
+
+/// The nations whose pigs are in a battle.
+pub fn nations_of(world: &World) -> Vec<usize> {
+    let nation = |&id: &ThingId| match &world.thing(id).kind {
+        Kind::Pig(pig) => usize::try_from(pig.side).ok(),
+        _ => None,
+    };
+    let mut nations: Vec<usize> = world.pigs.iter().filter_map(nation).collect();
+    nations.sort_unstable();
+    nations.dedup();
+    nations
+}
+
+/// Begins with the finer ground of a battle and makes its finer pigs, before it or beside it. [`Scene::load`] takes what is done by then, and [`Scene::draw`] the
+/// rest as it comes. It ends soon after `stops` is set.
+pub fn prepare(files: &dyn Files, map: &str, world: &World, has_lamps: bool, (fineness, detail): (Option<fine::Fineness>, Option<finer_pigs::PigDetail>), stops: &Arc<AtomicBool>) {
+    if let Some(fineness) = fineness {
+        ground::prepare(files, map, &world.ground, &wash_of(world, has_lamps), fineness, stops);
+    }
+    if let Some(detail) = detail {
+        finer_pigs::prepare(files, &nations_of(world), detail, &wash_of_pigs(world, has_lamps), stops);
+    }
+}
+
 impl Scene {
-    /// Everything for a battle: `map` is the name of the map's files. `has_lamps`: the light is that of the PlayStation.
-    pub fn load(gpu: &Gpu, renderer: &mut Renderer, files: &dyn Files, map: &str, world: &World, has_lamps: bool) -> Result<Scene, String> {
+    /// Everything for a battle: `map` is the name of the map's files. `has_lamps`: the light is that of the PlayStation. `fineness`, `detail`: the ground and the pigs have finer
+    /// pictures, see [`fine`].
+    pub fn load(gpu: &Gpu, renderer: &mut Renderer, files: &dyn Files, map: &str, world: &World, has_lamps: bool, (fineness, detail): (Option<fine::Fineness>, Option<finer_pigs::PigDetail>)) -> Result<Scene, String> {
         let corner = [(Semantic::Position, AttrFormat::F32x3), (Semantic::Color, AttrFormat::Unorm8x4), (Semantic::TexCoord(0), AttrFormat::F32x2)];
         let corner = VertexLayout::packed(&corner);
         let (solid, flat) = (renderer.create_layout(gpu, corner)?, renderer.create_layout(gpu, flat::layout())?);
         let colours = mission_of_colours(world.battle.mission, world.battle.landscape);
         let lamps = has_lamps.then(|| Lamps::of_mission(colours));
-        // With lamps nothing is made lighter beforehand, and pigs keep their colours.
-        let wash = if has_lamps { Wash::of_mission(colours).under_lamps() } else { Wash::of_mission(colours) };
-        let on_pigs = if has_lamps { Wash::default().under_lamps() } else { wash };
+        let wash = wash_of(world, has_lamps);
         let land = Land::of(world.battle.landscape);
 
         // The pictures of effects keep their colours in all lands.
@@ -129,22 +166,16 @@ impl Scene {
         }
         let sheet = Sheet::new(gpu, renderer, &pictures)?;
 
-        let nation = |&id: &ThingId| match &world.thing(id).kind {
-            Kind::Pig(pig) => usize::try_from(pig.side).ok(),
-            _ => None,
-        };
-        let mut nations: Vec<usize> = world.pigs.iter().filter_map(nation).collect();
-        nations.sort_unstable();
-        nations.dedup();
+        let nations = nations_of(world);
 
-        Ok(Scene {
+        let scene = Scene {
             solid,
             flat,
             painter: Painter::new(gpu, renderer)?.under(lamps),
             sky: Sky::load(gpu, renderer, files, &land)?,
-            ground: ground::Land::load(gpu, renderer, solid, files, map, world, (&wash, lamps.as_ref()))?,
+            ground: ground::Land::load(gpu, renderer, solid, files, map, world, (&wash, lamps.as_ref(), fineness))?,
             things: Things::load(gpu, renderer, files, map, &wash, has_lamps)?,
-            pigs: Pigs::load(gpu, renderer, files, &on_pigs, &nations, has_lamps)?,
+            pigs: Pigs::load_now(gpu, renderer, files, &wash_of_pigs(world, has_lamps), &nations, has_lamps, detail)?,
             effects: Effects { flat, solid, white },
             weather: land.falls.map(|falls| Weather::new(falls, first_flake)),
             land,
@@ -159,11 +190,33 @@ impl Scene {
             has_haze: true,
             is_near_ground_flat: true,
             backdrop: None,
-        })
+        };
+        // What is still painted from now on leaves the battle its part of the processor.
+        fine::set_battle(true);
+        Ok(scene)
+    }
+
+    /// For pictures that have to show everything as it is to be: waits until it is made.
+    pub fn finish(&mut self, gpu: &Gpu, renderer: &mut Renderer, files: &dyn Files, world: &World, has_lamps: bool) -> Result<(), String> {
+        self.ground.finish(gpu, renderer)?;
+        self.pigs.finish(gpu, renderer, files, &wash_of_pigs(world, has_lamps), &nations_of(world))
+    }
+
+    /// What is there and what is still to come, for the log.
+    pub fn progress(&self) -> String {
+        let ground = self.ground.painted().map_or_else(|| "the ground is whole".into(), |[begun, all]| format!("{begun} of {all} pieces of the ground are painted"));
+        let pigs = self.pigs.now().map_or_else(|| "the pigs are as they are to be".into(), |now| format!("the pigs are {now:?} for now"));
+        format!("{ground}, {pigs}")
+    }
+
+    /// Nothing better comes any more.
+    pub fn is_finished(&self) -> bool {
+        self.ground.is_painted() && self.pigs.are_dressed()
     }
 
     /// Gives back what lies on the graphics card.
     pub fn close(self, renderer: &mut Renderer) {
+        fine::set_battle(false);
         self.sheet.close(renderer);
         self.sky.close(renderer);
         self.ground.close(renderer);
@@ -195,6 +248,8 @@ impl Scene {
         }
         let part = part.clamp(0.0, 1.0);
         let eye = now.look.between(&before.look, self.narrow.between(part), part);
+        self.ground.go_on(gpu, renderer, eye.place, eye.heading);
+        self.pigs.go_on(gpu, renderer);
         let lit = self.lit.between(part);
         let clock = mix(before.clock.min(now.clock) as f32, now.clock as f32, part);
         /// Farther than anything is.

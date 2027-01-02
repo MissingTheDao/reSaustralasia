@@ -285,10 +285,19 @@ pub enum Secret {
 
 impl Soldier {
     pub(crate) fn new(nation: usize, taken: impl Fn(u8) -> bool, random: &mut Random) -> Soldier {
-        let person = draw_person(nation, taken, random);
+        Soldier::of(nation, draw_person(nation, taken, random))
+    }
+
+    /// The one with this number among its nation's names. Nothing: there is none.
+    pub(crate) fn numbered(nation: usize, number: usize) -> Option<Soldier> {
+        let person = (number < names_of(nation)).then(|| person(nation, number as i32))?;
+        Some(Soldier::of(nation, person))
+    }
+
+    fn of(nation: usize, person: Person) -> Soldier {
         /// In the lists of names, nine faces follow each other again and again.
         const FACES: i32 = 9;
-        let first = text::SQUADS + 1 + nation.min(MAKERS) as i32 * text::EACH;
+        let first = first_name(nation);
         Soldier {
             condition: Condition::Fit,
             rank: 0,
@@ -302,26 +311,38 @@ impl Soldier {
     }
 }
 
+const SPEAKERS: i32 = 9;
+/// The makers of the game: whose voice each has, and whose way of speaking.
+const HEROES: [(u8, usize); 20] = [
+    (4, 3), (8, 1), (2, 3), (5, 3), (0, 0), (2, 0), (6, 4), (7, 0), (1, 2), (3, 2),
+    (3, 0), (6, 2), (0, 2), (6, 5), (3, 4), (8, 4), (4, 0), (8, 2), (8, 0), (0, 1),
+];
+
+/// How many names a nation has.
+fn names_of(nation: usize) -> usize {
+    if nation < NATIONS { SPEAKERS as usize } else { HEROES.len() }
+}
+
+fn first_name(nation: usize) -> i32 {
+    text::SQUADS + 1 + nation.min(MAKERS) as i32 * text::EACH
+}
+
+/// The pig with this number among the names of a nation.
+fn person(nation: usize, number: i32) -> Person {
+    let (speaker, voice) = if nation < NATIONS { (number as u8, nation) } else { HEROES[number as usize] };
+    Person { name: first_name(nation) + number, voice: IN_BATTLE[voice] as u8, speaker, next_word: 0, next_shout: 0, next_farewell: 0 }
+}
+
+pub(crate) fn number_in_nation(nation: usize, person: &Person) -> usize {
+    usize::try_from(person.name - first_name(nation)).unwrap_or(0)
+}
+
 /// Draws the name of a pig by lot, and with it its voice, until it is one that nobody else has.
 pub fn draw_person(nation: usize, taken: impl Fn(u8) -> bool, random: &mut Random) -> Person {
-    const SPEAKERS: i32 = 9;
-    /// The makers of the game: whose voice each has, and whose way of speaking.
-    const HEROES: [(u8, usize); 20] = [
-        (4, 3), (8, 1), (2, 3), (5, 3), (0, 0), (2, 0), (6, 4), (7, 0), (1, 2), (3, 2),
-        (3, 0), (6, 2), (0, 2), (6, 5), (3, 4), (8, 4), (4, 0), (8, 2), (8, 0), (0, 1),
-    ];
-    let first = text::SQUADS + 1 + nation.min(MAKERS) as i32 * text::EACH;
     loop {
-        let (name, speaker, voice) = if nation < NATIONS {
-            let name = random.below(SPEAKERS);
-            (name, name as u8, nation)
-        } else {
-            let name = random.below(HEROES.len() as i32);
-            let (speaker, voice) = HEROES[name as usize];
-            (name, speaker, voice)
-        };
-        if !taken(speaker) {
-            return Person { name: first + name, voice: IN_BATTLE[voice] as u8, speaker, next_word: 0, next_shout: 0, next_farewell: 0 };
+        let drawn = person(nation, random.below(names_of(nation) as i32));
+        if !taken(drawn.speaker) {
+            return drawn;
         }
     }
 }

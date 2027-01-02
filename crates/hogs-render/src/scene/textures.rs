@@ -6,12 +6,14 @@ use hogs_formats::texture::Texture;
 use hogs_formats::Files;
 use retro_wgpu::{Address, Filter, Gpu, Renderer, Sampler, TexFormat, TextureId};
 
+use super::fine::{halved, Fine};
+
 /// How the sheets are looked at. The original blends neighbouring points and has no smaller copies for what is far away.
 pub const SAMPLER: Sampler =
     Sampler { min: Filter::Linear, mag: Filter::Linear, mip: None, address_u: Address::Clamp, address_v: Address::Clamp, anisotropy: 1 };
 
 /// What a mission does to the colours of its ground, its things and its pigs, but not to its sky.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Wash {
     /// So many steps towards grey, of 32; 5 is all the way.
     grey: i32,
@@ -122,6 +124,11 @@ fn in_bytes(colour: u16) -> [u8; 3] {
     })
 }
 
+/// The colours of a picture as they are in the file.
+pub fn in_bytes_of(texture: &Texture) -> Vec<[u8; 3]> {
+    texture.pixels.iter().map(|&i| in_bytes(texture.colours[usize::from(i)])).collect()
+}
+
 /// Red, green, blue and how solid it is, point by point.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Points {
@@ -166,12 +173,40 @@ impl Points {
     }
 }
 
-/// Where a picture lies on its sheet, in points.
+/// Where a picture lies on its sheet, and its size in points of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Spot {
     pub at: [usize; 2],
     pub size: [usize; 2],
     pub has_gaps: bool,
+}
+
+/// Where nothing is, the colour of what is beside it, so many points far. It is not seen there, but mixed in at the edges: black would be a dark line.
+fn coloured_beside(points: &[[u8; 4]], width: usize, far: usize) -> std::borrow::Cow<'_, [[u8; 4]]> {
+    if points.iter().all(|point| point[3] > 0) {
+        return points.into();
+    }
+    let mut out = points.to_vec();
+    let mut has_colour: Vec<bool> = points.iter().map(|point| point[3] > 0).collect();
+    let mut edge: Vec<usize> = (0..points.len()).filter(|&at| has_colour[at]).collect();
+    let beside = |at: usize| {
+        let column = at % width;
+        [(column > 0).then(|| at - 1), (column + 1 < width).then_some(at + 1), at.checked_sub(width), (at + width < points.len()).then_some(at + width)].into_iter().flatten()
+    };
+    for _ in 0..far {
+        let mut next: Vec<usize> = edge.iter().flat_map(|&at| beside(at)).filter(|&at| !has_colour[at]).collect();
+        next.sort_unstable();
+        next.dedup();
+        for &at in &next {
+            let from: Vec<[u8; 4]> = beside(at).filter(|&at| has_colour[at]).map(|at| out[at]).collect();
+            for i in 0..3 {
+                out[at][i] = (from.iter().map(|point| usize::from(point[i])).sum::<usize>() / from.len()) as u8;
+            }
+        }
+        next.iter().for_each(|&at| has_colour[at] = true);
+        edge = next;
+    }
+    out.into()
 }
 
 /// Which place every picture gets, and how high the sheet becomes. They stand in rows, each with a rim that repeats its edge.
@@ -193,6 +228,50 @@ fn arrange(sizes: &[[usize; 2]], width: usize) -> (Vec<[usize; 2]>, usize) {
     (places, (y + row).max(1))
 }
 
+/// A sheet before it lies on the graphics card.
+pub struct Canvas {
+    pub size: [usize; 2],
+    /// See [`Sheet`].
+    pub side: usize,
+    levels: Vec<Vec<u8>>,
+    spots: Vec<Spot>,
+}
+
+impl Canvas {
+    /// Pictures drawn anew, `side` times as fine: of each the one in the file, which says how large it is, and the finer one. What is far away is taken from
+    /// smaller ones.
+    pub fn of(pictures: &[(&Points, &[[u8; 4]])], side: usize) -> Result<Canvas, String> {
+        const WIDTH: usize = 512;
+        const LEVELS: usize = 4;
+        let sizes: Vec<[usize; 2]> = pictures.iter().map(|(picture, _)| picture.size).collect();
+        if pictures.iter().zip(&sizes).any(|((_, fine), &[w, h])| w == 0 || h == 0 || w + 2 > WIDTH || fine.len() != w * h * side * side) {
+            return Err("a finer picture that fits on no sheet".into());
+        }
+        let (places, height) = arrange(&sizes, WIDTH);
+        let size = [WIDTH * side, (height * side).next_multiple_of(1 << (LEVELS - 1))];
+        let mut bytes = vec![0; size[0] * size[1] * 4];
+        for ((_, fine), (&[w, h], &[left, top])) in pictures.iter().zip(sizes.iter().zip(&places)) {
+            let [w, h] = [w, h].map(|length| length * side);
+            let fine = coloured_beside(fine, w, 2 * side);
+            // The rim repeats the edge.
+            for y in 0..h + 2 * side {
+                let from = y.saturating_sub(side).min(h - 1) * w;
+                let row = &fine[from..from + w];
+                let to = (((top - 1) * side + y) * size[0] + (left - 1) * side) * 4;
+                let rim = |point: [u8; 4]| std::iter::repeat_n(point, side);
+                let whole = rim(row[0]).chain(row.iter().copied()).chain(rim(row[w - 1]));
+                bytes[to..to + (w + 2 * side) * 4].as_chunks_mut().0.iter_mut().zip(whole).for_each(|(out, point)| *out = point);
+            }
+        }
+        let mut levels = vec![bytes];
+        for level in 1..LEVELS {
+            levels.push(halved(&levels[level - 1], size.map(|length| length >> (level - 1))));
+        }
+        let spots = pictures.iter().zip(places).map(|((picture, _), at)| Spot { at: at.map(|at| at * side), size: picture.size, has_gaps: picture.has_gaps }).collect();
+        Ok(Canvas { size, side, levels, spots })
+    }
+}
+
 #[derive(Debug)]
 pub struct Sheet {
     pub texture: TextureId,
@@ -200,6 +279,10 @@ pub struct Sheet {
     /// How it is looked at.
     pub sampler: Sampler,
     size: [usize; 2],
+    /// So many points of the sheet along each side of a point of the game's own pictures.
+    side: usize,
+    /// Around each picture goes on what lies beside it. So it is shown up to its very edge, and not only to the middle of its last point.
+    is_whole: bool,
 }
 
 impl Sheet {
@@ -224,7 +307,27 @@ impl Sheet {
         }
         let texture = renderer.upload_texture(gpu, Sheet::WIDTH as u32, height as u32, TexFormat::Rgba8, &[&bytes], None, false)?;
         let spots = pictures.iter().zip(places).map(|(picture, at)| Spot { at, size: picture.size, has_gaps: picture.has_gaps }).collect();
-        Ok(Sheet { texture, spots, sampler: SAMPLER, size: [Sheet::WIDTH, height] })
+        Ok(Sheet { texture, spots, sampler: SAMPLER, size: [Sheet::WIDTH, height], side: 1, is_whole: false })
+    }
+
+    pub fn of_canvas(gpu: &Gpu, renderer: &mut Renderer, canvas: &Canvas) -> Result<Sheet, String> {
+        const ANISOTROPY: u16 = 4;
+        let Canvas { size, side, levels, spots } = canvas;
+        let levels: Vec<&[u8]> = levels.iter().map(Vec::as_slice).collect();
+        let texture = renderer.upload_texture(gpu, size[0] as u32, size[1] as u32, TexFormat::Rgba8, &levels, None, false)?;
+        let sampler = Sampler { mip: Some(Filter::Linear), anisotropy: ANISOTROPY, ..SAMPLER };
+        Ok(Sheet { texture, spots: spots.clone(), sampler, size: *size, side: *side, is_whole: false })
+    }
+
+    /// The finer pictures of the ground. What is far away is taken from smaller ones, or it would glitter.
+    pub fn of_fine(gpu: &Gpu, renderer: &mut Renderer, fine: &Fine) -> Result<Sheet, String> {
+        /// The ground is mostly seen at a low angle.
+        const ANISOTROPY: u16 = 4;
+        let levels: Vec<&[u8]> = fine.levels.iter().map(Vec::as_slice).collect();
+        let [width, height] = fine.size.map(|side| side as u32);
+        let texture = renderer.upload_texture(gpu, width, height, TexFormat::Rgba8, &levels, None, false)?;
+        let sampler = Sampler { mip: Some(Filter::Linear), anisotropy: ANISOTROPY, ..SAMPLER };
+        Ok(Sheet { texture, spots: fine.spots.clone(), sampler, size: fine.size, side: 1, is_whole: true })
     }
 
     /// Gives back what lies on the graphics card.
@@ -234,11 +337,15 @@ impl Sheet {
 
     /// The middle of a point of a picture, as a part of the sheet.
     pub fn point(&self, spot: Spot, [column, row]: [f32; 2]) -> [f32; 2] {
-        [(spot.at[0] as f32 + column + 0.5) / self.size[0] as f32, (spot.at[1] as f32 + row + 0.5) / self.size[1] as f32]
+        let side = self.side as f32;
+        [(spot.at[0] as f32 + (column + 0.5) * side) / self.size[0] as f32, (spot.at[1] as f32 + (row + 0.5) * side) / self.size[1] as f32]
     }
 
-    /// The middles of the first and the last point of a picture.
+    /// The middles of the first and the last point of a picture, or its very ends.
     pub fn ends(&self, spot: Spot) -> [[f32; 2]; 2] {
+        if self.is_whole {
+            return [self.point(spot, [-0.5; 2]), self.point(spot, spot.size.map(|side| side as f32 - 0.5))];
+        }
         [self.point(spot, [0.0; 2]), self.point(spot, spot.size.map(|side| (side - 1) as f32))]
     }
 
@@ -304,6 +411,14 @@ mod tests {
         assert_eq!(solid(Points::of_ground(&shore)), [0, 255, 0]);
         assert_eq!(solid(Points::of_thing(&shore)), [0, 255, 255]);
         assert!(Points::of_thing(&land).has_gaps && !Points::of_thing(&texture(vec![0, 5], vec![1, 1])).has_gaps);
+    }
+
+    #[test]
+    fn what_is_not_there_has_the_colour_beside_it() {
+        let (none, red, blue) = ([0; 4], [200, 0, 0, 255], [0, 0, 100, 9]);
+        assert_eq!(coloured_beside(&[red, none, none, none, blue, none], 3, 1).to_vec(), [red, [100, 0, 50, 0], none, [100, 0, 50, 0], blue, [0, 0, 100, 0]]);
+        assert_eq!(coloured_beside(&[red, none, none], 3, 9)[2], [200, 0, 0, 0]);
+        assert!(matches!(coloured_beside(&[red, blue], 2, 9), std::borrow::Cow::Borrowed(_)));
     }
 
     #[test]

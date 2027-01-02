@@ -19,12 +19,15 @@ use crate::chance::landing::Landing;
 use crate::chance::{self, Recipe};
 use crate::computer::Computer;
 use crate::random::Random;
+use crate::pause;
+use crate::pig::pig_mut;
 use crate::setup::{self, Member, Rules, Side, Squad};
 use crate::stage::{Seat, State};
 use crate::thing::{Kind, Thing};
 use crate::war::draw_person;
 use crate::water::Water;
 use crate::turn_events::Supplies;
+use crate::turns;
 use crate::world::World;
 
 /// The maps with the kind of land they lie in, by the number the game gives them: first those of the campaign, then those for
@@ -117,6 +120,28 @@ impl Party {
 
 /// From which turn on crates come down, how likely, and how many at most.
 const SUPPLIES: Supplies = Supplies { from: Some(30), chance: 4, most: 30, most_about: 10, dropped: 0 };
+
+/// The computer plays on for somebody who has left. Their pigs stay where and how they are, and their turn goes on. A pause that only they could end is over.
+pub fn take_over(world: &mut World, player: usize) {
+    if world.stage.players.get(player).is_none_or(|seat| seat.by_computer) {
+        return;
+    }
+    let is_theirs = world.stage.at_play == player || world.stage.paused_by == Some(player);
+    if world.stage.state == State::Paused && is_theirs {
+        pause::go_on(world);
+    }
+    for id in turns::squad(world, player) {
+        pig_mut(world, id).by_computer = true;
+    }
+    let seat = &mut world.stage.players[player];
+    (seat.by_computer, seat.computer) = (true, Some(Box::default()));
+    world.stage.person = world.stage.players.iter().position(|seat| !seat.by_computer);
+    if world.stage.at_play == player {
+        world.battle.player.by_computer = true;
+        // Nothing stays held down.
+        world.stage.keys = Default::default();
+    }
+}
 
 /// The battle, ready for its first step.
 pub fn load(files: &dyn Files, choice: &Choice) -> Result<World, String> {

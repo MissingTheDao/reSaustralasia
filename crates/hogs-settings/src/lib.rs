@@ -26,6 +26,8 @@ pub enum Setting {
     Haze,
     Light,
     NearGround,
+    FineGround,
+    FinePigs,
     TidyPages,
     LastMissionAgain,
     CampaignEnds,
@@ -85,6 +87,11 @@ const TABLE: &[Row] = &[
     Row { setting: Setting::Light, name: "light", role: Role::Presentation, values: &["pc", "playstation"], original: "pc", modern: "playstation" },
     // Right before the eye the shipped game does not divide the ground by its distance. There it does not fit what stands on it.
     Row { setting: Setting::NearGround, name: "near_ground", role: Role::Presentation, values: &["flat", "true"], original: "flat", modern: "true" },
+    // A tile of the ground has 32 x 32 points, which a large screen stretches a lot. On: they are made four times as fine when a battle is loaded, with
+    // blades of grass and small stones that the files are too small for. "painted": they are painted anew after the game's own.
+    Row { setting: Setting::FineGround, name: "fine_ground", role: Role::Presentation, values: &["off", "on", "painted"], original: "off", modern: "painted" },
+    // The pigs are made anew from the files when they are first needed: rounder, and with clothes drawn finer. "light": for weaker PCs. "auto": what suits this one.
+    Row { setting: Setting::FinePigs, name: "fine_pigs", role: Role::Presentation, values: &["off", "light", "full", "auto"], original: "off", modern: "auto" },
     // The shipped game stretches the letters of its texts and some pictures on the map of the war by a pixel, which makes them soft, and
     // in the German game a name runs over the edge of that map. Its box for messages leaves out the letters of the languages, and the health
     // of all sides stays in it when a long message was there some time before. Long names of pigs lose a letter at the edge of the screen.
@@ -259,6 +266,17 @@ impl Settings {
         Ok(())
     }
 
+    /// A file that an older program has written does not name the newest settings. If all it names is as in Original, they are, too: whoever plays that
+    /// has not asked for anything new. A file with a few lines that somebody has typed says nothing about the rest.
+    fn complete(&mut self, is_named: impl Fn(usize) -> bool) {
+        let original = Settings::of(Preset::Original).expect("not Custom").chosen;
+        let styled: Vec<usize> = (0..TABLE.len()).filter(|&place| TABLE[place].role != Role::Machine).collect();
+        let named = || styled.iter().filter(|&&place| is_named(place));
+        if named().count() * 2 > styled.len() && named().all(|&place| self.chosen[place] == original[place]) {
+            styled.iter().filter(|&&place| !is_named(place)).for_each(|&place| self.chosen[place] = original[place]);
+        }
+    }
+
     fn keep_own(&mut self) {
         if self.preset() == Preset::Custom {
             self.own = Some(self.chosen.clone());
@@ -306,6 +324,7 @@ impl Settings {
             let values = if is_own { new.own.get_or_insert_with(|| Settings::of(Preset::Modern).expect("not Custom").chosen) } else { &mut new.chosen };
             values[place] = value;
         }
+        new.complete(|place| seen.contains(&(false, place)));
         new.keep_own();
         *self = new;
         left_out
@@ -328,7 +347,7 @@ mod tests {
     fn the_table_is_whole() {
         // A new setting makes this match incomplete, so that nobody forgets its row.
         let listed = |s: Setting| match s {
-            Setting::Wide | Setting::Prompts | Setting::PictureRate | Setting::Haze | Setting::Light | Setting::NearGround | Setting::TidyPages | Setting::LastMissionAgain | Setting::CampaignEnds | Setting::CampEnds | Setting::NothingStops | Setting::FilmVolume | Setting::Music | Setting::MusicUnderSpeech | Setting::RecruitFaces | Setting::RightButton | Setting::Help | Setting::MenuSpeed | Setting::ComputersWalk | Setting::InBackground | Setting::PauseMenu | Setting::WindowMode | Setting::Points | Setting::Edges | Setting::Surround | Setting::Letters | Setting::Drawings => TABLE.iter().filter(|row| row.setting == s).count(),
+            Setting::Wide | Setting::Prompts | Setting::PictureRate | Setting::Haze | Setting::Light | Setting::NearGround | Setting::FineGround | Setting::FinePigs | Setting::TidyPages | Setting::LastMissionAgain | Setting::CampaignEnds | Setting::CampEnds | Setting::NothingStops | Setting::FilmVolume | Setting::Music | Setting::MusicUnderSpeech | Setting::RecruitFaces | Setting::RightButton | Setting::Help | Setting::MenuSpeed | Setting::ComputersWalk | Setting::InBackground | Setting::PauseMenu | Setting::WindowMode | Setting::Points | Setting::Edges | Setting::Surround | Setting::Letters | Setting::Drawings => TABLE.iter().filter(|row| row.setting == s).count(),
         };
         for (i, row) in TABLE.iter().enumerate() {
             assert_eq!(listed(row.setting), 1, "{}", row.name);
@@ -388,6 +407,24 @@ mod tests {
             assert_eq!(s.read(&format!("{bad}\nhaze = on")).len(), 1, "{bad}");
             assert!(s.is_on(Setting::Haze), "{bad}");
             assert_eq!((s.get(Setting::PictureRate), s.get(Setting::WindowMode)), ("screen", "window"), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_file_older_than_a_setting_keeps_its_style() {
+        let without = |settings: &Settings| -> String { settings.write().lines().filter(|line| !line.contains("fine_ground")).map(|line| format!("{line}\n")).collect() };
+        for preset in [Preset::Original, Preset::Modern] {
+            let mut settings = Settings::of(Preset::Modern).unwrap();
+            assert_eq!(settings.read(&without(&Settings::of(preset).unwrap())), []);
+            assert_eq!((settings.preset(), settings.get(Setting::FineGround)), (preset, if preset == Preset::Modern { "painted" } else { "off" }));
+        }
+        // A mix of one's own gets what is new, as before, and a few lines leave the rest alone.
+        let mut own = Settings::of(Preset::Original).unwrap();
+        own.set(Setting::Wide, "on").unwrap();
+        for text in [without(&own), "wide = off\n".to_string()] {
+            let mut settings = Settings::of(Preset::Modern).unwrap();
+            assert_eq!(settings.read(&text), []);
+            assert_eq!((settings.preset(), settings.get(Setting::FineGround)), (Preset::Custom, "painted"));
         }
     }
 }

@@ -75,6 +75,12 @@ pub(super) const STEPS: i32 = 3;
 pub(super) const LEFT_ROWS: [i32; LINES] = [242, 321, 400, 479, 555, 665];
 pub(super) const RIGHT_ROWS: [i32; LEVELS] = [257, 299, 343, 389, 431, 475, 519, 563, 607, 651];
 
+/// A rule and its value, in the words of the page.
+pub fn rule_words(texts: &Texts, rules: PartyRules, rule: Rule) -> [crate::hud::text::Letters; 2] {
+    let row = rule as usize;
+    [words(texts, 0x129 + row as i32), words(texts, VALUES[row] + rules.value(rule) as i32)]
+}
+
 impl LevelsPage {
     pub fn load(files: &dyn Files, players: usize, rules: PartyRules, features: Features) -> Result<LevelsPage, String> {
         Ok(LevelsPage { features, ..LevelsPage::with(Sheet::load(files, &PICTURES, PageKind::Levels)?, players, rules) })
@@ -284,8 +290,7 @@ impl LevelsPage {
                     self.sheet.write(brush, font, words(texts, level.name), place, [0; 2]);
                 }
                 (None, Some(&rule)) if self.line == RULES => {
-                    let value = words(texts, VALUES[row] + self.rules.value(rule) as i32);
-                    let letters = [words(texts, 0x129 + row as i32), b" ".to_vec(), value].concat();
+                    let letters = rule_words(texts, self.rules, rule).join(&b' ');
                     self.sheet.write_from(brush, font, letters, on_screen([570, y]));
                 }
                 _ if self.is_wishing => self.write_wish(brush, texts, row, font, [570, y]),

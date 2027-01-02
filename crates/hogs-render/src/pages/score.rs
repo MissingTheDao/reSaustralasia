@@ -19,6 +19,8 @@ use super::{sides, Brush, Drawing, Order, SIDES};
 
 const BATTLE: &str = "language/tims/debrief/multipl1.bmp";
 const SLAUGHTER: &str = "language/tims/debrief/deathm1.bmp";
+/// Between PCs nobody can ask for the same battle again: the other plate is empty.
+const LINKED: &str = "language/tims/debrief/multipl2.bmp";
 const PILL: &str = "language/tims/debrief/dbpill.mtd";
 
 /// Pictures by their places on the sheet.
@@ -39,8 +41,14 @@ pub struct ScorePage {
 }
 
 impl ScorePage {
-    pub fn load(files: &dyn Files, score: &Score) -> Result<ScorePage, String> {
-        let page = Source::Board(if score.is_slaughter { SLAUGHTER } else { BATTLE });
+    /// `is_linked`: several PCs have fought, and every key goes on.
+    pub fn load(files: &dyn Files, score: &Score, is_linked: bool) -> Result<ScorePage, String> {
+        let page = match (score.is_slaughter, is_linked) {
+            (true, true) => Source::BoardOfOne(SLAUGHTER),
+            (true, false) => Source::Board(SLAUGHTER),
+            (false, true) => Source::BoardOfOne(LINKED),
+            (false, false) => Source::Board(BATTLE),
+        };
         Ok(ScorePage { art: Art::of_page(files, &[page, SIDES, Source::Buttons, Source::Textures(PILL)])?, score: score.clone() })
     }
 

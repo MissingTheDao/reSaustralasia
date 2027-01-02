@@ -89,6 +89,10 @@ pub struct Sound<'f> {
     steps_back: StepsBack,
     /// As the battle last had them.
     volumes: [i16; 2],
+    /// With other PCs: the volumes of this one, and those the battle had last, which are the same everywhere.
+    own: Option<([i16; 2], Option<[i16; 2]>)>,
+    /// Whoever turns them in the pause sits here.
+    pub is_turned_here: bool,
     troubles: Vec<String>,
     /// By a pause of the battle.
     is_held: bool,
@@ -131,11 +135,36 @@ impl<'f> Sound<'f> {
             music: Music::default(),
             steps_back: StepsBack::default(),
             volumes: [100; 2],
+            own: None,
+            is_turned_here: false,
             troubles,
         })
     }
 
     /// Of everything, and of the effects alone, 0 to 100: for the menus. A battle brings its own.
+    /// From now on the volumes of the battle do not count here, only how somebody at this PC turns them.
+    pub fn keep_own(&mut self, volumes: [i16; 2]) {
+        self.own = Some((volumes, None));
+        self.is_turned_here = true;
+        self.set_volumes(volumes);
+    }
+
+    fn follow_volumes(&mut self, world: &World) {
+        const MOST: i16 = 100;
+        let battle = world.stage.volumes;
+        self.volumes = match &mut self.own {
+            None => battle,
+            Some((own, before)) => {
+                let before = before.replace(battle).unwrap_or(battle);
+                let by = [0, 1].map(|i| battle[i] - before[i]);
+                if self.is_turned_here {
+                    *own = [0, 1].map(|i| (own[i] + by[i]).clamp(0, MOST));
+                }
+                *own
+            }
+        };
+    }
+
     pub fn set_volumes(&mut self, volumes: [i16; 2]) {
         self.volumes = volumes;
         self.music.set_volume(volumes[0], &mut self.player);
@@ -153,7 +182,7 @@ impl<'f> Sound<'f> {
 
     /// One step of the battle has gone by. Before the battle takes its next one.
     pub fn step(&mut self, world: &World) {
-        self.volumes = world.stage.volumes;
+        self.follow_volumes(world);
         let hearing = self.hearing(world);
         let place = |thing| place_of(world, thing);
         self.effects.step(&hearing, &place, &mut self.player);
@@ -170,7 +199,7 @@ impl<'f> Sound<'f> {
 
     /// Does what the battle wants to be heard. Everything else is left to others.
     pub fn hear(&mut self, wish: &Wish, world: &World) {
-        self.volumes = world.stage.volumes;
+        self.follow_volumes(world);
         let once = |number, volume, pitch, sort, from| Order { number, volume, pitch, sort, lasts: Lasts::Once, from };
         match *wish {
             Wish::Sound { number, volume, pan, pitch, place, sort } => {

@@ -109,6 +109,16 @@ impl Default for Features {
 }
 
 impl Features {
+    /// Nothing: one of them has no such value.
+    pub fn of(values: [usize; 8]) -> Option<Features> {
+        values.iter().zip(Feature::COUNTS).all(|(&value, count)| value < count as usize).then_some(Features(values))
+    }
+
+    /// In the order of [`Feature::ALL`].
+    pub fn values(&self) -> [usize; 8] {
+        self.0
+    }
+
     pub fn value(&self, feature: Feature) -> usize {
         self.0[feature as usize]
     }

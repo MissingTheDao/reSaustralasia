@@ -326,7 +326,7 @@ impl<'f> Senses<'f> {
         let drawn = std::env::var_os("SEEN").map(|_| {
             let mut screen = Screen::hidden((320, 240)).unwrap();
             let (gpu, renderer) = screen.parts();
-            let scene = Scene::load(gpu, renderer, files, map_name(mission).unwrap(), world, false).unwrap();
+            let scene = Scene::load(gpu, renderer, files, map_name(mission).unwrap(), world, false, (None, None)).unwrap();
             (screen, scene)
         });
         Senses { flat: Flat::load(files).unwrap(), sound, before: Snapshot::of(world), drawn, endless: Default::default() }

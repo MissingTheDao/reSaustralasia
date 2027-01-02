@@ -4,6 +4,7 @@
 use hogs_formats::archive::Archive;
 use hogs_formats::model::{read_models, Model, BONES};
 use hogs_formats::Files;
+use hogs_pigs::body::Finer;
 use hogs_sim::bones::Frame;
 use retro_wgpu::{Backend, 
     AttrFormat, Blend, BufferId, DepthState, Face, Gpu, Indices, Mat4, PipelineState, ProgramDesc, ProgramDraw, ProgramId, Renderer, Semantic, Topology,
@@ -144,7 +145,8 @@ struct Bones { frames: array<mat4x4<f32>, 64> };
 @vertex
 fn corner(@location(0) place: vec3<f32>, @location(1) way: vec3<f32>, @location(3) point: vec2<f32>,
           @location(7) weights: vec4<f32>, @location(8) bone: vec4<u32>) -> Seen {
-    return see(bones.frames[bone.x], place, way, point);
+    let frame = bones.frames[bone.x] * weights.x + bones.frames[bone.y] * weights.y + bones.frames[bone.z] * weights.z + bones.frames[bone.w] * weights.w;
+    return see(frame, place, way, point);
 }
 "#;
 
@@ -174,7 +176,12 @@ pub struct Mesh {
     lit_by: usize,
     /// Some of its pictures have gaps.
     has_gaps: bool,
+    /// Where the bones of a finer body are at rest. Its corners are given there, and not each from its own bone.
+    rest: Option<Rest>,
 }
+
+/// The places of the bones in a body that does not move.
+pub type Rest = [[f32; 3]; BONES];
 
 /// How a mesh is to look.
 #[derive(Debug, Clone, Copy)]
@@ -213,7 +220,7 @@ impl Painter {
         let rigid = program("models", RIGID, &[], PAINT)?;
         // With OpenGL its translation is wrong, and nothing at all would be drawn. There leaves are drawn as ever.
         let covered = if gpu.backend == Backend::Gl { None } else { Some(program("leaves", RIGID, &[], "paint_covered")?) };
-        // The renderer binds bones only where corners have weights, too. One bone moves each corner.
+        // One bone moves each corner of the game's own pigs, up to four those of the finer ones.
         let jointed = program("pigs", JOINTED, &[(Semantic::BlendWeights, AttrFormat::Unorm8x4), (Semantic::BlendIndices, AttrFormat::U8x4)], PAINT)?;
         Ok(Painter { rigid, jointed, covered, haze: [0.0, 1.0], haze_colour: [0; 3], lamps: None })
     }
@@ -287,7 +294,13 @@ impl Painter {
     }
 
     pub fn draw_jointed(&self, gpu: &Gpu, renderer: &mut Renderer, mesh: &Mesh, look: &Look, bones: &[Frame; BONES]) {
-        self.draw(gpu, renderer, mesh, look, &bones[mesh.lit_by], Some(&bones.map(|bone| matrix(&bone))));
+        let light = bones[mesh.lit_by];
+        let mut bones = *bones;
+        for (bone, rest) in bones.iter_mut().zip(mesh.rest.iter().flatten()) {
+            let moved: [f32; 3] = std::array::from_fn(|axis| (0..3).map(|row| rest[row] * bone.turn[row][axis]).sum());
+            bone.place = std::array::from_fn(|axis| bone.place[axis] - moved[axis]);
+        }
+        self.draw(gpu, renderer, mesh, look, &light, Some(&bones.map(|bone| matrix(&bone))));
     }
 }
 
@@ -303,6 +316,7 @@ pub struct Build {
     /// Pictures that stand for eyes and mouth.
     pub face: [Option<usize>; 2],
     /// The directions go with the axes after all, and chance numbers are replaced by the way the face looks: under lamps one would see it.
+    /// And no face shows what lies beside its picture.
     pub is_repaired: bool,
 }
 
@@ -339,7 +353,26 @@ impl Mesh {
         });
         let bytes = parts.map(|part| part.bytes).concat();
         let lit_by = model.corners.first().map_or(0, |corner| corner.bone);
-        Ok(Mesh { corners: renderer.create_vertex_buffer(gpu, &bytes), parts: ranges, lit_by, has_gaps })
+        Ok(Mesh { corners: renderer.create_vertex_buffer(gpu, &bytes), parts: ranges, lit_by, has_gaps, rest: None })
+    }
+
+    /// A finer body, or with no `rest` a finer hat. It keeps the light of the `model` it was made from.
+    pub fn of_finer(gpu: &Gpu, renderer: &mut Renderer, finer: &Finer, model: &Model, sheet: &Sheet, size: [f32; 3], rest: Option<Rest>) -> Result<Mesh, String> {
+        let mut out = VertexWriter::new();
+        let mut has_gaps = false;
+        for corner in &finer.corners {
+            let spot = *sheet.spots.get(corner.picture as usize).ok_or_else(|| format!("{}: picture {} is missing", model.name, corner.picture))?;
+            has_gaps |= spot.has_gaps;
+            out.f32s(&[0, 1, 2].map(|axis| corner.place[axis] * size[axis])).f32s(&[0, 1, 2].map(|axis| corner.way[axis] * size[axis].signum()));
+            out.f32s(&sheet.point(spot, corner.point));
+            if rest.is_some() {
+                out.u8x4(corner.parts).u8x4(corner.bones);
+            }
+        }
+        let [body, eyes, mouth] = finer.parts.map(|count| count as u32);
+        let parts = [(0, body), (body, eyes), (body + eyes, mouth)];
+        let lit_by = model.corners.first().map_or(0, |corner| corner.bone);
+        Ok(Mesh { corners: renderer.create_vertex_buffer(gpu, &out.bytes), parts, lit_by, has_gaps, rest })
     }
 }
 
@@ -368,13 +401,30 @@ pub fn corners(model: &Model, sheet: &Sheet, build: &Build) -> Result<([VertexWr
                 looks(model, &corners, build.size)
             };
             let out = parts[part].f32s(&place).f32s(&way);
-            out.f32s(&sheet.point(spot, [f32::from(points[i].0), f32::from(points[i].1)]));
+            let point = if build.is_repaired { held(points[i], spot.size) } else { [f32::from(points[i].0), f32::from(points[i].1)] };
+            out.f32s(&sheet.point(spot, point));
             if build.has_bones {
                 out.u8x4([255, 0, 0, 0]).u8x4([corner.bone as u8, 0, 0, 0]);
             }
         }
     }
     Ok((parts, has_gaps))
+}
+
+/// A point of a picture that lies in it. Some 250 faces of the files reach out of theirs: boots, a gun, a tank. The original shows there what it has
+/// put beside that picture. A number a little below 0 stands in the file as one a little below 256.
+fn held((column, row): (u8, u8), size: [usize; 2]) -> [f32; 2] {
+    let hold = |at: u8, side: usize| {
+        let (at, last) = (usize::from(at), side - 1);
+        if at <= last {
+            at
+        } else if 256 - at < at - last {
+            0
+        } else {
+            last
+        }
+    };
+    [hold(column, size[0]) as f32, hold(row, size[1]) as f32]
 }
 
 /// The way a face looks: its corners go round against the clock, seen from there, and with it if the model is mirrored.
@@ -413,6 +463,14 @@ mod tests {
         assert_eq!(usable([f32::NAN, 1.0, 0.0]), [0.0; 3]);
         assert_eq!(usable([0.0, 3e30, -3e30]), [0.0, 1e30, -1e30]);
         assert_eq!(usable([f32::INFINITY, 0.0, 0.0]), [1e30, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn faces_stay_in_their_pictures() {
+        assert_eq!(held((0, 3), [4, 4]), [0.0, 3.0]);
+        assert_eq!(held((4, 11), [4, 4]), [3.0, 3.0]);
+        assert_eq!(held((255, 31), [32, 32]), [0.0, 31.0], "one below 0");
+        assert_eq!(held((255, 200), [256, 128]), [255.0, 0.0], "a picture as large as they come");
     }
 
     /// The card counts columns where a frame counts rows.

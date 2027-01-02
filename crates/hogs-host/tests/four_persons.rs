@@ -89,7 +89,7 @@ fn fight(files: &Installed, several: &Several, texts: &Texts, most: u32) -> Foug
         let score = several.score(&play.world, winner, fought.end != Some(State::Decided));
         assert_eq!((score.players.len(), score.winner), (players, winner));
         println!("    winners {winners:?}, points {:?}", score.players.iter().map(|its| (its.killed, its.killed_own, its.total, its.score)).collect::<Vec<_>>());
-        ScorePage::load(files, &score).unwrap();
+        ScorePage::load(files, &score, false).unwrap();
     }
     let played = play.end().unwrap();
     let (again, repeated, stop) = play_back(files, &recording, |_, _| {}).unwrap();

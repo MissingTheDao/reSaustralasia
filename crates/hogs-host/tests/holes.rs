@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 
 use hogs_formats::Folder;
+use hogs_render::scene::fine::Fineness;
 use hogs_render::scene::{Scene, Snapshot};
 use hogs_render::Screen;
 use hogs_sim::campaign::{is_for_several, load, map_name, Choice, Party, CAMPAIGN};
@@ -51,7 +52,8 @@ fn no_map_has_a_hole() {
         let world = load(&files, &choice).unwrap();
         let mut screen = Screen::hidden(SIZE).unwrap();
         let (gpu, renderer) = screen.parts();
-        let mut scene = Scene::load(gpu, renderer, &files, map_name(mission).unwrap(), &world, false).unwrap();
+        let mut scene = Scene::load(gpu, renderer, &files, map_name(mission).unwrap(), &world, false, (match std::env::var("FINE").as_deref() { Ok("painted") => Some(Fineness::Painted), Ok(_) => Some(Fineness::Finer), _ => None }, None)).unwrap();
+        scene.finish(gpu, renderer, &files, &world, false).unwrap();
         (scene.has_haze, scene.is_near_ground_flat, scene.backdrop) = (false, false, Some(LOUD));
         let mut now = Snapshot::of(&world);
         let mut worst: Option<(usize, String, Vec<u8>)> = None;

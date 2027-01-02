@@ -7,7 +7,7 @@ use crate::random::Random;
 use crate::setup::{Member, Squad};
 use crate::thing::Kind;
 use crate::turns;
-use crate::war::{draw_soldiers, NOBODY, in_battle, Letters, Name, Secrets, Soldier, FIGHTERS, MAKERS, MEMBERS, NATIONS, OWN_NAMES, SIDE_NAMES};
+use crate::war::{draw_soldiers, number_in_nation, NOBODY, in_battle, Letters, Name, Secrets, Soldier, FIGHTERS, MAKERS, MEMBERS, NATIONS, OWN_NAMES, SIDE_NAMES};
 use crate::world::World;
 
 fn around(value: usize, by: i32, count: usize) -> usize {
@@ -134,6 +134,16 @@ impl Default for PartyRules {
 }
 
 impl PartyRules {
+    /// Nothing: one of them has no such value.
+    pub fn of(values: [usize; 6]) -> Option<PartyRules> {
+        values.iter().zip(Rule::COUNTS).all(|(&value, count)| value < count).then_some(PartyRules(values))
+    }
+
+    /// In the order of [`Rule::ALL`].
+    pub fn values(&self) -> [usize; 6] {
+        self.0
+    }
+
     pub fn value(&self, rule: Rule) -> usize {
         self.0[rule as usize]
     }
@@ -217,6 +227,63 @@ impl PartySquad {
     }
 }
 
+/// A pig of a squad in a few small numbers, for another PC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recruit {
+    /// Which of the callings it has, and which of its nation's names, with the voice that goes with that.
+    pub calling: usize,
+    pub number: usize,
+    /// If it was given one.
+    pub name: Option<Letters>,
+}
+
+/// A squad in the same way.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Roll {
+    pub nation: usize,
+    pub name: Option<Letters>,
+    pub pigs: Vec<Recruit>,
+}
+
+/// Letters of the longest names, as the board of letters takes them.
+pub const LONGEST_SQUAD: usize = 13;
+pub const LONGEST_PIG: usize = 7;
+
+impl PartySquad {
+    pub fn roll(&self) -> Roll {
+        let own = |name: &Name| if let Name::Own(letters) = name { Some(letters.clone()) } else { None };
+        let pig = |soldier: &Soldier| Recruit {
+            calling: CALLINGS.iter().position(|&calling| calling == soldier.rank).unwrap_or(0),
+            number: number_in_nation(self.nation, &soldier.person),
+            name: own(&soldier.name),
+        };
+        Roll { nation: self.nation, name: own(&self.name), pigs: self.members.iter().map(pig).collect() }
+    }
+
+    /// Nothing: no squad can be like that.
+    pub fn of_roll(roll: &Roll) -> Option<PartySquad> {
+        let Roll { nation, name, pigs } = roll;
+        let is_name = |name: &Option<Letters>, longest: usize| name.as_ref().is_none_or(|letters| (1..=longest).contains(&letters.len()) && letters.iter().all(|&letter| letter >= b' '));
+        if *nation > MAKERS || pigs.len() != MEMBERS || !is_name(name, LONGEST_SQUAD) || !pigs.iter().all(|pig| is_name(&pig.name, LONGEST_PIG)) {
+            return None;
+        }
+        let mut squad = PartySquad::new(*nation, &mut Random(0));
+        squad.is_ready = true;
+        if let Some(name) = name {
+            squad.name = Name::Own(name.clone());
+        }
+        for (i, (member, pig)) in squad.members.iter_mut().zip(pigs).enumerate() {
+            *member = Soldier::numbered(*nation, pig.number)?;
+            member.rank = *CALLINGS.get(pig.calling)?;
+            if let Some(name) = &pig.name {
+                member.name = Name::Own(name.clone());
+                if let Some(is_renamed) = squad.renamed.get_mut(i) { *is_renamed = true }
+            }
+        }
+        Some(squad)
+    }
+}
+
 /// All that is settled before a battle. It stays for the next one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Several {
@@ -236,6 +303,18 @@ impl Several {
         let by_computer: Vec<bool> = places.iter().filter(|&&place| place != Place::Nobody).map(|&place| place == Place::Computer).collect();
         let squads = (0..by_computer.len()).map(|player| PartySquad::new(player, random)).collect();
         can_begin(places).then_some(Several { by_computer, squads, group: Group::Rookies, level: ROOKIES[0], recipe: None, rules })
+    }
+
+    /// As it was settled on several PCs: who plays, and with which squads. Nothing: that is no battle.
+    pub fn of_room(by_computer: Vec<bool>, squads: Vec<PartySquad>, rules: PartyRules) -> Option<Several> {
+        let is_one = (2..=PLACES).contains(&squads.len()) && by_computer.len() == squads.len() && by_computer.contains(&false);
+        is_one.then(|| Several { by_computer, squads, group: Group::Rookies, level: ROOKIES[0], recipe: None, rules })
+    }
+
+    /// For the pages of squads that come from elsewhere. One more stands behind them, which has nothing yet.
+    pub fn to_dress(mut squads: Vec<PartySquad>, rules: PartyRules) -> Several {
+        squads.push(PartySquad::new(0, &mut Random(0)));
+        Several { by_computer: vec![false; squads.len()], squads, group: Group::Rookies, level: ROOKIES[0], recipe: None, rules }
     }
 
     /// Before the page of a player's squad opens: the first time it gets its ranks, and a nation by lot that nobody before has.
@@ -313,6 +392,24 @@ impl Several {
             names.extend(own.map(|(i, soldier)| (name_number(player, i), soldier.name.letters(texts))));
         }
         names
+    }
+
+    /// The players of a battle that was not chosen here. Good for its score and nothing else. `names` as [`Several::names`] gives them.
+    pub fn played(choice: &Choice, names: &[(i32, Letters)]) -> Option<Several> {
+        let party = choice.party.as_ref()?;
+        let name = |number: i32| names.iter().find(|(its, _)| *its == number).map(|(_, letters)| Name::Own(letters.clone()));
+        let squad = |(player, squad): (usize, &Squad)| {
+            let nation = (0..=MAKERS).find(|&nation| in_battle(nation) == squad.nation).unwrap_or_default();
+            let mut played = PartySquad::new(nation, &mut Random(0));
+            played.name = name(SIDE_NAMES + player as i32).unwrap_or(played.name);
+            for (soldier, member) in played.members.iter_mut().zip(&squad.members) {
+                soldier.name = name(member.person.name).unwrap_or(Name::Text(member.person.name));
+            }
+            played
+        };
+        let group = if party.score_to_win.is_some() { Group::Slaughter } else { Group::Rookies };
+        let squads = choice.squads.iter().enumerate().map(squad).collect();
+        Some(Several { by_computer: party.by_computer.clone(), squads, group, level: level(0, choice.mission), recipe: choice.recipe.clone(), rules: PartyRules::default() })
     }
 
     /// The battle is over. `winner`: the only one who has won. Nothing if there are more or none, or if the battle was left.
@@ -484,5 +581,33 @@ mod tests {
         assert_eq!(of([&[(0, 350), (2, 9)], &[(1, 0)]]), Some((0, 1, 206, 2)));
         // The second one has done far more.
         assert_eq!(of([&[(3, 100)], &[(4, 900)]]), Some((1, 0, 207, 2)));
+    }
+
+    /// Both last pigs fell in the same turn. Nobody has won the battle, and so nobody gets the points for that, but the pig of the day makes one the best.
+    #[test]
+    fn a_draw_is_decided_by_the_pig_of_the_day() {
+        let several = Several::seat(&AT_FIRST, PartyRules::default(), &mut Random(5)).unwrap();
+        let deed = |killed: i8, killed_own, hurt| Deed { killed, killed_own, most_killed: killed.min(1), hurt };
+        let deeds = [vec![deed(0, 0, 14), deed(0, 0, 14), deed(3, 1, 110), deed(1, 0, 45), deed(1, 0, 44)], vec![deed(1, 0, 56), deed(1, 0, 26), deed(2, 0, 80)], Vec::new()];
+        let score = several.score_of(&deeds, &[0; 3], None, false);
+        assert_eq!(score.players.iter().take(2).map(|player| player.total).collect::<Vec<_>>(), [5, 4]);
+        assert_eq!((score.winner, score.best, score.bonus.map(|(_, bonus)| (bonus.player, bonus.points))), (None, Some(0), Some((0, 1))));
+    }
+
+    #[test]
+    fn a_squad_comes_back_from_its_roll() {
+        let mut random = Random(5);
+        for nation in 0..=MAKERS {
+            let mut squad = PartySquad::new(nation, &mut random);
+            squad.change_rank(2, 1);
+            squad.rename_pig(1, b"PIG".to_vec());
+            squad.is_ready = true;
+            assert_eq!(PartySquad::of_roll(&squad.roll()), Some(squad.clone()));
+            let broken = |change: fn(&mut Roll)| { let mut roll = squad.roll(); change(&mut roll); PartySquad::of_roll(&roll) };
+            for change in [|roll: &mut Roll| roll.nation = 7, |roll: &mut Roll| roll.pigs[0].calling = 6, |roll: &mut Roll| roll.pigs[3].number = 20, |roll: &mut Roll| { roll.pigs.pop(); },
+                |roll: &mut Roll| roll.name = Some(vec![b'A'; 14]), |roll: &mut Roll| roll.pigs[0].name = Some(vec![]), |roll: &mut Roll| roll.name = Some(vec![10])] {
+                assert_eq!(broken(change), None);
+            }
+        }
     }
 }

@@ -79,7 +79,9 @@ fn sheets(files: &dyn Files) -> Vec<(String, [usize; 2])> {
         let report = Report { won, nation: 0, squad: Name::Text(0), rows: Vec::new(), medals: Vec::new(), all_are_home: false, points: 0 };
         all.push((format!("result, won: {won}"), ResultPage::load(files, &report).unwrap().art.size));
         let score = Score { players: Vec::new(), winner: None, best: None, bonus: None, was_left: false, is_slaughter: won };
-        all.push((format!("score, slaughter: {won}"), ScorePage::load(files, &score).unwrap().art.size));
+        for is_linked in [false, true] {
+            all.push((format!("score, slaughter: {won}, linked: {is_linked}"), ScorePage::load(files, &score, is_linked).unwrap().art.size));
+        }
     }
     for place in 1..=25 {
         all.push((format!("map of the war {place}"), WarMap::load(files, place, [0; 25], 0, true, true).unwrap().art.size));
@@ -125,7 +127,7 @@ fn every_card_takes_the_sheet_of_a_party() {
     let files = game();
     let mut screen = Screen::hidden((64, 64)).unwrap();
     let (gpu, renderer) = screen.parts();
-    let company = Company::load(gpu, renderer, &files, &[0, 1], None, false).unwrap();
+    let (company, _) = Company::load(gpu, renderer, &files, &[0, 1], None, (false, None)).unwrap();
     for is_modern in [false, true] {
         set_hard_letters(is_modern);
         set_redrawn_pictures(is_modern);

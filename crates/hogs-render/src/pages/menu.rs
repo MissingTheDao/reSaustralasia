@@ -8,6 +8,7 @@ pub mod controls;
 pub mod credits;
 pub mod files;
 pub mod levels;
+pub mod lobby;
 pub mod panel;
 pub mod party_squad;
 pub mod players;
@@ -87,6 +88,12 @@ pub enum Wanted {
     /// How the game looks and behaves: to that page, and what is chosen there.
     Settings,
     Set { topic: usize, row: usize, value: usize },
+    /// The line for other PCs, and on their pages: to the page behind a line, and something chosen or changed by so much, which leaves the page where it is.
+    Network,
+    Go(usize),
+    Pick { section: usize, line: Option<usize>, by: i32 },
+    /// Something has come from another PC that ends the page.
+    News,
     /// From the panel before the game: to the game, the other style, other files of the game.
     Play,
     Style,

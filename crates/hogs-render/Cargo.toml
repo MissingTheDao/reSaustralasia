@@ -7,5 +7,7 @@ description = "Draws what the game wants to show"
 
 [dependencies]
 hogs-formats = { path = "../hogs-formats" }
+hogs-paint = { path = "../hogs-paint" }
+hogs-pigs = { path = "../hogs-pigs" }
 hogs-sim = { path = "../hogs-sim" }
 retro-wgpu = { git = "https://github.com/MissingTheDao/retro-wgpu", rev = "5dedfba7558ba54beb3ef81f76586ca836c925ae" }

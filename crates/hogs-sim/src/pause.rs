@@ -106,7 +106,7 @@ fn begin(world: &mut World) {
     }
 }
 
-fn go_on(world: &mut World) {
+pub(crate) fn go_on(world: &mut World) {
     let pause = &mut world.stage.pause;
     pause.begin_anew();
     pause.is_done = true;

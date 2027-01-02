@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 use std::fs::File;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -11,6 +12,8 @@ use hogs_formats::Files;
 use hogs_render::pages::entrance::{Pace, PageClock};
 use hogs_render::hud::art::{backdrop, set_hard_letters, set_redrawn_pictures};
 use hogs_render::hud::Hud;
+use hogs_render::scene::fine::Fineness;
+use hogs_render::scene::finer_pigs::PigDetail;
 use hogs_render::hud::text::{letters, Letters, Texts};
 use hogs_render::pages::help::{Help, Signs, Topic};
 use hogs_render::pages::menu::players::{Holder, Owner, Presses};
@@ -20,7 +23,7 @@ use hogs_render::pages::{on_page, Canvas};
 use hogs_render::{Around, Image, Screen};
 use hogs_settings::{Setting, Settings};
 use hogs_sim::faults::{Fault, Repairs};
-use hogs_sim::campaign::{map_name, Choice, Party, CAMPAIGN};
+use hogs_sim::campaign::{is_for_several, map_name, Choice, Party, CAMPAIGN};
 use hogs_sim::war::{Name, SIDE_NAMES};
 use hogs_sim::random::Random;
 use hogs_sim::setup::Squad;
@@ -31,20 +34,24 @@ use hogs_sim::turns::squad;
 use hogs_sim::world::World;
 use hogs_sound::{files_of_battle, Manner, Output, Sound};
 
-use crate::background::{Ahead, Paper};
+use crate::background::{Ahead, Brush, Paper};
 use crate::career::{at_place, Left};
 use crate::choices::{name_of, Language, Words};
 use crate::hands::{Hands, Notice, Plugged};
 use crate::first_start::{ask_for_game, Before, End};
 use crate::menus::Goes;
 use crate::journal;
+use crate::line::{Arrival, Line};
+use crate::mind::Mind;
 use crate::mouse::{Mouse, PauseMouse};
+use crate::meeting::Meeting;
+use crate::online::{Link, Message, Peer, Trouble, HOST};
 use crate::own::Own;
 use crate::pad::{self, button, Bindings, Devices};
 use crate::pads::{letter_of, Pads};
 use crate::pictures::Picture;
 use crate::picture_rate::{Limiter, PictureRate};
-use crate::recording::{Beginning, Recorder, Stop};
+use crate::recording::{Beginning, Recorder, Replay, Stop};
 use crate::rumble::Motors;
 use crate::script::Script;
 use crate::show::{Course, Looks, Player, Show};
@@ -60,6 +67,10 @@ pub struct App<'f> {
     /// The folder in which squads are kept.
     pub saves: PathBuf,
     pub screen: Screen,
+    /// What the next battle will show is painted before it begins.
+    pub brush: Brush,
+    /// The finer pigs that suit this PC, unless the player says something else.
+    pub suits: Option<PigDetail>,
     pub pads: Pads,
     pub limiter: Limiter,
     pub output: Output,
@@ -88,15 +99,28 @@ pub struct App<'f> {
     pub own: Own,
     pub texts: Texts,
     pub page_clock: PageClock,
+    /// To another PC, until the battle with it begins.
+    pub line: Option<(Line, Meeting)>,
     pub window: Window,
 }
 
 /// How a battle looks with these settings. The keys are the usual ones.
-pub fn looks(settings: &Settings) -> Looks {
+pub fn looks(settings: &Settings, suits: Option<PigDetail>) -> Looks {
     Looks {
         has_haze: settings.is_on(Setting::Haze),
         is_near_ground_flat: settings.get(Setting::NearGround) == "flat",
         has_lamps: settings.get(Setting::Light) == "playstation",
+        ground: match settings.get(Setting::FineGround) {
+            "on" => Some(Fineness::Finer),
+            "painted" => Some(Fineness::Painted),
+            _ => None,
+        },
+        pigs: match settings.get(Setting::FinePigs) {
+            "light" => Some(PigDetail::Light),
+            "full" => Some(PigDetail::Full),
+            "auto" => suits,
+            _ => None,
+        },
         is_coarse: settings.get(Setting::Points) == "playstation",
         is_tidy: settings.is_on(Setting::TidyPages),
         bindings: Bindings::CONSOLE,
@@ -105,14 +129,22 @@ pub fn looks(settings: &Settings) -> Looks {
     }
 }
 
+/// The other PC opens its window and its files before it says which battle.
+const FOR_A_BEGINNING: Duration = Duration::from_secs(60);
+/// Steps of the other PC that may wait here without hurry, and how many more than usual are taken at once to catch up.
+const UNDER_WAY: usize = 2;
+const MOST_TO_CATCH_UP: usize = 20;
+
 /// What the program begins with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum First {
     Menus,
     /// A single battle, by its place in the campaign.
     Battle(usize),
-    /// A single battle of several on this map, with who of them is a computer.
-    Several(i32, Vec<bool>),
+    /// A single battle of several on this map, with who of them is a computer, and how many pigs each of them has if not as many as usual.
+    Several(i32, Vec<bool>, Option<usize>),
+    /// The battle that the other PC chooses, see [`App::line`].
+    Joined,
     /// A new campaign from this place on.
     Campaign(usize),
 }
@@ -159,7 +191,12 @@ pub const NATIONS: usize = 6;
 
 impl<'f> App<'f> {
     pub fn looks(&self) -> Looks {
-        looks(&self.settings)
+        looks(&self.settings, self.suits)
+    }
+
+    /// Before the next battle begins: this is what it will be.
+    pub(crate) fn paint_ahead(&self, choice: &Choice) {
+        self.brush.paint(choice, self.looks().finer());
     }
 
     /// How fast the menus and the page of the squad move.
@@ -224,8 +261,9 @@ impl<'f> App<'f> {
                 let beginning = beginning(CAMPAIGN[mission], nation, random.draw() as u32, self.computers_walk(), self.repairs(), self.own.sound);
                 return self.battle(mission, &beginning).map(|_| ());
             }
-            First::Several(map, ref by_computer) => {
-                let party = Party::new(by_computer.clone());
+            First::Several(map, ref by_computer, pigs) => {
+                let mut party = Party::new(by_computer.clone());
+                party.pigs = pigs.unwrap_or(party.pigs);
                 let nations = (0..by_computer.len()).map(|i| (nation + i) % NATIONS);
                 let hud = self.hud()?;
                 let name = |nation| Name::of_squad(nation).letters(|number| hud.texts().of_menus(number));
@@ -233,7 +271,17 @@ impl<'f> App<'f> {
                 let squads = nations.map(|nation| Squad::recruit(nation, &mut random)).collect();
                 let choice = Choice { mission: map, simple_weapons: false, recipe: None, enemy_is_perfect: false, squads, party: Some(party), seed: random.draw() as u32 };
                 let beginning = Beginning { choice, computers_walk: self.computers_walk(), repairs: self.repairs(), has_speech: self.own.sound.has_speech, volumes: self.own.sound.percent(), names };
-                return self.fight(&beginning, &mut None).map(|_| ());
+                let Some((mut line, meeting)) = self.line.take() else { return self.fight(&beginning, &mut None).map(|_| ()) };
+                // The first person sits here, and all others there.
+                let first = by_computer.iter().position(|&is_one| !is_one);
+                let places: Vec<u8> = by_computer.iter().enumerate().map(|(player, &is_one)| u8::from(!is_one && Some(player) != first)).collect();
+                let pass = RandomState::new().build_hasher().finish() as u32;
+                line.send(&Message::Begins { pass, me: 1, places: places.clone(), beginning: beginning.bytes() });
+                return self.fight_linked(&beginning, Link::new(vec![Peer::new(1, line, Some(meeting), pass)], places, HOST)).map(|_| ());
+            }
+            First::Joined => {
+                let (line, meeting) = self.line.take().ok_or("there is no other PC")?;
+                return self.join(line, meeting);
             }
             First::Campaign(place) => {
                 let war = at_place(nation, place, &mut random);
@@ -469,6 +517,7 @@ impl<'f> App<'f> {
 
     /// The orders for a mission, then the battle, which is written down. Nothing: the window was closed.
     pub(crate) fn battle(&mut self, place: usize, beginning: &Beginning) -> Result<Option<(State, World)>, String> {
+        self.paint_ahead(&beginning.choice);
         let enemy = beginning.choice.squads[1].nation;
         let hud = self.hud()?;
         self.hang(&Picture::briefing(self.files, place, enemy)?, Around::Backdrop, false)?;
@@ -509,14 +558,51 @@ impl<'f> App<'f> {
         Ok(end)
     }
 
+    /// A battle with another PC at the other end of the line, which both write down, and then the page of the result.
+    /// `false`: this one has left, and the others play on. Nothing: the window was closed.
+    pub(crate) fn fight_linked(&mut self, beginning: &Beginning, link: Link) -> Result<Option<bool>, String> {
+        self.sound = None;
+        let recorder = record(&self.plays, beginning, since_1970().as_secs());
+        match self.watch(beginning, Player::Linked(recorder, Box::new(link)), &mut None)? {
+            // Nobody has won where the two have come apart, and nobody looks where the window was closed.
+            None => Ok(None),
+            Some((State::Quit, _)) => Ok(Some(true)),
+            // Only whoever goes sees it like that.
+            Some((State::DemoEnds, _)) => Ok(Some(false)),
+            Some((end, world)) => self.result_of_linked(beginning, &world, end != State::Decided).map(|()| Some(true)),
+        }
+    }
+
+    /// The battle that the other PC has chosen.
+    fn join(&mut self, mut line: Line, meeting: Meeting) -> Result<(), String> {
+        let (pass, me, places, bytes) = loop {
+            match line.wait(FOR_A_BEGINNING) {
+                Some(Arrival::Message(Message::StillHere)) => continue,
+                Some(Arrival::Message(Message::Begins { pass, me, places, beginning })) => break (pass, me, places, beginning),
+                other => return Err(format!("the other PC does not say which battle: {other:?}")),
+            }
+        };
+        let (beginning, _) = Replay::read(&bytes).map_err(|stop| format!("the other PC's battle can not be read: {stop:?}"))?;
+        let players = beginning.choice.party.as_ref().map_or(0, |party| party.by_computer.len());
+        if players != places.len() || players != beginning.choice.squads.len() || !is_for_several(beginning.choice.mission) {
+            return Err("the other PC's battle is none for several players".into());
+        }
+        self.fight_linked(&beginning, Link::new(vec![Peer::new(HOST, line, Some(meeting), pass)], places, me)).map(|_| ())
+    }
+
     /// Says over the still picture where the shipped game crashes and which setting prevents it, and waits for a key, a button or the mouse. Nothing: the
     /// window was closed.
     pub(crate) fn tell_crash(&mut self, words: Words, setting: Setting) -> Result<Option<()>, String> {
+        self.tell("where the original crashes", |language| crash_notice(language, words, setting))
+    }
+
+    /// Says something over the still picture, and waits for a key, a button or the mouse. Nothing: the window was closed.
+    fn tell(&mut self, page: &str, words: impl FnOnce(Language) -> [Letters; 4]) -> Result<Option<()>, String> {
         /// A key pressed in the heat of the battle does not count.
         const UNSEEN: u32 = 700;
         let hud = self.hud()?;
-        let lines = crash_notice(Language::of(hud.texts()), words, setting);
-        journal::page("where the original crashes");
+        let lines = words(Language::of(hud.texts()));
+        journal::page(page);
         let done = self.on_page(|screen, _, pressed, milliseconds| {
             if pressed != 0 && milliseconds > UNSEEN {
                 return Ok(Some(()));
@@ -589,7 +675,18 @@ impl<'f> App<'f> {
             Output::Device if self.settings.get(Setting::Surround) == "real" && self.own.sound.mode == Mode::Surround => Output::Around,
             output => output,
         };
-        let mut show = Show::begin(&mut self.screen, self.files, beginning, player, hands.take(), output, looks)?;
+        self.brush.paint(&beginning.choice, looks.finer());
+        let began = Instant::now();
+        let show = Show::begin(&mut self.screen, self.files, beginning, player, hands.take(), output, looks);
+        self.brush.is_fetched();
+        let mut show = show?;
+        // How long the pictures take while better ones are still coming.
+        let (battle_began, mut picture_ended, mut longest, mut is_unfinished) = (Instant::now(), None, Duration::ZERO, !show.is_painted());
+        journal::note(&format!("made ready in {:.1} s: {}", began.elapsed().as_secs_f64(), show.progress()));
+        if show.is_linked() {
+            // What the PCs have in common are not their loudspeakers.
+            show.sound.keep_own(self.own.sound.percent());
+        }
         // Until the battle is over.
         let _ahead = Ahead::read(files_of_battle(&show.world).iter().map(|file| self.game.join(file)).collect());
         let (manner, steps_back) = self.music();
@@ -600,7 +697,12 @@ impl<'f> App<'f> {
         let mut last = Instant::now();
         let waits_in_background = self.settings.get(Setting::InBackground) == "stands_still";
         let answers_at_once = self.settings.get(Setting::PauseMenu) == "at_once";
-        let (mut end, mut stands_still) = (None, false);
+        let (mut end, mut stands_still, mut trouble) = (None, false, None);
+        let is_linked = show.is_linked();
+        let mut waits = Waits::default();
+        // That the other one has left.
+        let mut is_told = true;
+        let mut held_before: Option<u32> = None;
         let mut pause_mouse = PauseMouse::default();
         journal::page(&format!("battle on {}", map_name(beginning.choice.mission).unwrap_or("a map made by lot")));
         while end.is_none() {
@@ -640,13 +742,24 @@ impl<'f> App<'f> {
             let passed = now - std::mem::replace(&mut last, now);
             // Nobody has to fight blind, except those who want the battle to go on behind other windows.
             let is_behind = if self.window.is_active() { self.is_dark() } else { waits_in_background };
+            // Another PC would have to wait.
+            let is_behind = is_behind && !is_linked;
             if is_behind != stands_still {
                 stands_still = is_behind;
                 journal::note(if is_behind { "the battle stands still" } else { "the battle goes on" });
                 show.sound.stand_still(is_behind);
                 self.pads.forget();
             }
-            for _ in 0..if stands_still { 0 } else { steps.after(passed) } {
+            let due = if stands_still { 0 } else { steps.after(passed) };
+            // Whoever lags behind the other PC catches up.
+            let due = due + show.behind().saturating_sub(UNDER_WAY).min(MOST_TO_CATCH_UP) as u32;
+            for _ in 0..due {
+                if !show.can_step() {
+                    waits.begin();
+                    steps.hold();
+                    break;
+                }
+                waits.end();
                 show.look(&self.pads.plugged(self.window.is_active()));
                 let devices = self.pads.take(self.window.is_active());
                 let owner = show.hands.as_ref().map(Hands::in_turn);
@@ -654,9 +767,10 @@ impl<'f> App<'f> {
                     self.pads.hand_over(holder);
                 }
                 show.show_pad(self.pads.kind().map(|(pad, _)| pad));
+                let is_here = show.is_decided_here();
                 let (course, motors) = show.step(&devices)?;
                 // With controllers of their own nobody's shakes while the computer plays.
-                self.pads.shake(if owner == Some(None) { Motors::default() } else { motors });
+                self.pads.shake(if owner == Some(None) || !is_here { Motors::default() } else { motors });
                 match course {
                     Course::GoesOn => continue,
                     Course::Over(state) => end = Some(state),
@@ -676,9 +790,42 @@ impl<'f> App<'f> {
                     end = Some(state);
                 }
             }
+            // After the end the other one may leave.
+            if end.is_none() {
+                // Only what goes down while it can be read there counts.
+                let held = if show.may_give_up() { Some(pad::read(&self.pads.take(self.window.is_active()), &looks.bindings, false).0) } else { None };
+                if held.zip(held_before).is_some_and(|(held, before)| held & !before & ACCEPT != 0) || held.is_some() && mouse.chose {
+                    journal::note("nobody waits here any more");
+                    show.give_up();
+                }
+                held_before = held;
+                trouble = show.trouble();
+                let has_winner = |trouble| trouble == Trouble::Left || trouble == Trouble::TooLate && show.is_between_two();
+                end = trouble.map(|(trouble, _)| if has_winner(trouble) { State::Decided } else { State::Quit });
+                if let Some((trouble, _)) = trouble.filter(|&(trouble, _)| has_winner(trouble)) {
+                    show.leave_to_the_other(trouble == Trouble::TooLate);
+                    // Who has won is known already, and that the other one has gone is nothing to tell.
+                    is_told = !show.is_over();
+                }
+            } else if show.trouble().is_some_and(|(trouble, _)| trouble == Trouble::ILeave) {
+                // The others play on. No battle of several ends like a demo, so that says it.
+                end = Some(State::DemoEnds);
+            } else if is_linked && end == Some(State::Left) && show.world.faults.stopped_by.is_none() {
+                // In the menu of the pause: whoever stays has won.
+                let by_me = show.was_decided_here();
+                show.leave_to_the_other(by_me);
+                end = Some(State::Decided);
+                if !by_me {
+                    is_told = !show.is_over();
+                    trouble = Some((Trouble::Left, 0));
+                }
+            }
             let fallen = self.script.as_mut().map_or(0, Script::take_fallen);
-            lose(&mut show.world, fallen);
-            if let Some(won) = self.script.as_mut().and_then(Script::take_end) {
+            if self.script.as_mut().is_some_and(Script::take_thinks) {
+                show.mind = Some(Mind::default());
+            }
+            lose(&mut show.world, if is_linked { 0 } else { fallen });
+            if let Some(won) = self.script.as_mut().and_then(Script::take_end).filter(|_| !is_linked) {
                 show.world.stage.winners[0] = won;
                 end = Some(if won { State::Decided } else { State::Left });
             }
@@ -688,6 +835,16 @@ impl<'f> App<'f> {
             journal::step("draws the battle");
             show.draw(&mut self.screen, steps.part())?;
             self.present(shot)?;
+            if is_unfinished {
+                longest = longest.max(picture_ended.replace(Instant::now()).map_or(Duration::ZERO, |last: Instant| last.elapsed()));
+                is_unfinished = !show.is_painted();
+                if !is_unfinished {
+                    journal::note(&format!("everything is painted after {:.1} s, the longest picture until then took {} ms", battle_began.elapsed().as_secs_f64(), longest.as_millis()));
+                }
+            }
+        }
+        if is_linked {
+            journal::note(&waits.words());
         }
         for trouble in show.sound.take_troubles() {
             journal::note(&trouble.to_string());
@@ -708,8 +865,42 @@ impl<'f> App<'f> {
                 return Ok(None);
             }
         }
+        if let Some((trouble, step)) = trouble {
+            journal::note(&if step == 0 { "the other player has left the battle".into() } else { format!("the battle with the other PC stops after step {step}: {trouble:?}") });
+            if is_told && self.tell("the other PC", |language| trouble_notice(language, trouble))?.is_none() {
+                return Ok(None);
+            }
+        }
         journal::page(&format!("end of the battle: {end:?}"));
         Ok(end.map(|state| (state, world)))
+    }
+}
+
+/// How long a battle had to wait for the other PC when a step was due.
+#[derive(Debug, Default)]
+struct Waits {
+    since: Option<Instant>,
+    /// Longer than 20 ms, half a step; longer than 100 ms, which one sees.
+    counts: [u32; 2],
+    longest: Duration,
+}
+
+impl Waits {
+    fn begin(&mut self) {
+        self.since.get_or_insert_with(Instant::now);
+    }
+
+    fn end(&mut self) {
+        let Some(waited) = self.since.take().map(|since| since.elapsed()) else { return };
+        for (count, limit) in self.counts.iter_mut().zip([20, 100]) {
+            *count += u32::from(waited.as_millis() > limit);
+        }
+        self.longest = self.longest.max(waited);
+    }
+
+    fn words(&self) -> String {
+        let [half, seen] = self.counts;
+        format!("waited for the other PC: {half} times over 20 ms, {seen} times over 100 ms, {} ms at most", self.longest.as_millis())
     }
 }
 
@@ -722,6 +913,21 @@ pub fn crash_notice(language: Language, words: Words, setting: Setting) -> [Lett
         Language::French => ["L'original plante ici", words, "", &format!("Un réglage l'évite : {name}")].map(letters),
         Language::Spanish => ["El original falla aquí", words, "", &format!("Un ajuste lo evita: {name}")].map(letters),
     }
+}
+
+/// Why a battle on two PCs ends before its end.
+fn trouble_notice(language: Language, trouble: Trouble) -> [Letters; 4] {
+    const ENDS: Words = ["Das Gefecht ist zu Ende", "The battle ends here", "La bataille s'arrête ici", "La batalla termina aquí"];
+    let words: Words = match trouble {
+        Trouble::Left => ["Der andere Spieler ist gegangen.", "The other player has left.", "L'autre joueur est parti.", "El otro jugador se ha ido."],
+        Trouble::TooLate => ["Der andere Spieler wollte nicht mehr warten.", "The other player would not wait any longer.", "L'autre joueur n'a plus voulu attendre.", "El otro jugador no quiso esperar más."],
+        Trouble::Parted(_) => ["Auf beiden PCs steht es nicht mehr gleich.", "It no longer stands the same on both PCs.", "La partie diffère entre les deux PC.", "La partida ya no es igual en los dos PC."],
+        Trouble::HostLeft => ["Der Gastgeber ist gegangen. Niemand hat gewonnen.", "The host has left. Nobody has won.", "L'hôte est parti. Personne n'a gagné.", "El anfitrión se ha ido. Nadie ha ganado."],
+        // Whoever goes knows it.
+        Trouble::ILeave => ["Die anderen spielen weiter.", "The others play on.", "Les autres continuent.", "Los demás siguen jugando."],
+        Trouble::Garbled => ["Vom anderen PC kommt Unverständliches.", "What the other PC says makes no sense.", "L'autre PC envoie des données illisibles.", "Lo que envía el otro PC no se entiende."],
+    };
+    [ENDS[language as usize], words[language as usize], "", ""].map(letters)
 }
 
 /// What the shipped game takes hold of where it crashes, in German and in English.
